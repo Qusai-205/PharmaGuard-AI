@@ -34,6 +34,7 @@ async def isolate(request,call_next):
         folder.mkdir()
         workspace.set(folder)
         start_session()
+        response["overview"]=main.overview()
         return JSONResponse(response,headers={"Cache-Control":"no-store"})
     if path.startswith("/api/"):
         auth=request.headers.get("authorization","")
