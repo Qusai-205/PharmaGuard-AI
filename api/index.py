@@ -44,10 +44,11 @@ async def isolate(request,call_next):
         folder=root/("visitor-"+nonce)
         if not folder.is_dir():return JSONResponse({},401)
         workspace.set(folder)
-        if path=="/api/import":return JSONResponse({"detail":"File uploads are disabled in the hosted demo."},403)
+
     return await call_next(request)
 def local_call(path,method="GET",data=None):
     try:
+        if path=="/inventory/import":return svc.import_inventory(svc.ImportPayload(**data))
         if path=="/inventory":return svc.inventory()
         if path=="/suppliers":return svc.suppliers()
         if path=="/orders":return svc.create_order(svc.OrderPayload(**data)) if method=="POST" else svc.list_orders()
