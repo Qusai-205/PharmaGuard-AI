@@ -6,7 +6,6 @@ from typing import Literal
 from contextlib import contextmanager
 from fastapi import FastAPI, HTTPException, Header, Depends
 from pydantic import BaseModel, Field
-from openpyxl import load_workbook
 
 BASE=Path(os.environ.get("PHARMAGUARD_DATA_DIR", Path(__file__).resolve().parents[1]/"data"))
 BASE.mkdir(parents=True,exist_ok=True)

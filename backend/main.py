@@ -9,7 +9,6 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from openpyxl import load_workbook
 from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -167,6 +166,7 @@ def import_file(payload:FileImport):
         elif payload.filename.lower().endswith(".xlsx"):
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 if sum(f.file_size for f in archive.infolist())>8000000:raise ValueError("Workbook too large")
+            from openpyxl import load_workbook
             wb=load_workbook(io.BytesIO(content),read_only=True,data_only=True);it=wb.active.iter_rows(max_col=10,max_row=502,values_only=True);header=next(it);rows=[{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in zip(header,r) if k is not None} for r in it if any(x is not None for x in r)];wb.close()
         else:raise ValueError("Use .csv or .xlsx")
         if not rows or len(rows)>500:raise ValueError("Expected 1-500 rows")
