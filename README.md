@@ -58,3 +58,11 @@ See docs/COMPLIANCE.md. The previously supplied RoboCraft 2.0.0 Phase Two guide 
 
 ## Vercel hosted demo
 Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py. This adapter runs the analytics and supplier tools in one function with isolated temporary SQLite files. It starts in Arabic. Sessions can reset on a cold start, after instance rotation or cleanup. CSV and XLSX imports are temporary (2 MB, 500 rows). No durable storage, live LLM or real orders are enabled. See [V2](docs/V2.md). Use fictional data only. For the two-process competition workflow run start.py locally. The deployment itself requires a Vercel account with project creation rights.
+
+## Independent browser demo (V4)
+
+Open docs/index.html directly in a modern desktop browser, or serve docs/ as a static site (GitHub Pages). The single file includes React, CSS, example data and the portable JS planner. No application server or login account is needed. Only use synthetic files. The demo processes CSV and XLSX in the browser. Reload to erase the session. Approved orders are recorded in tab memory only. PDF printing uses the browser. WhatsApp and mail links open separate apps if selected. No external tool or LLM execution is claimed for this edition. The synthetic historical comparison is captured at build time and hidden after imports.
+
+Rebuild with Python dependencies installed, npm ci --prefix frontend, npm run build --prefix frontend, npm ci --prefix portable, then python portable/build.py from the repository root. For offline regression tests run python tests/test_portable.py with Python Playwright and Chromium. Set CHROMIUM_EXECUTABLE to a custom Chromium path if necessary.
+
+The Vercel edition continues to run Python and temporary per-visitor SQLite. The demo login now returns its first overview in the same response. The Excel parser loads only on XLSX import. Both editions draw the sales chart with inline SVG.

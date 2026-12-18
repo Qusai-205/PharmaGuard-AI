@@ -7,3 +7,4 @@ frontend/node_modules
 **/__pycache__
 docs
 tests
+portable
