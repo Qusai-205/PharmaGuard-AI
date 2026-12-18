@@ -1,1 +1,60 @@
-# PharmaGuard-AI
+# PharmaGuard AI
+Pharmacy inventory decision support | RoboCraft-oriented MVP | December 2026
+
+## Quick start (Windows)
+1. Extract this ZIP into a normal folder. Open the PharmaGuardAI folder.
+2. Install Python 3.11 or 3.12 if needed. Double-click `setup.bat` to create an isolated environment and install dependencies (internet needed once).
+3. Double-click `start.bat`. Open **http://127.0.0.1:8000** and select **Enter demo**. Keep the console open.
+4. Click **Run AI analysis**, leave scope Auto, budget 200 JOD, horizon 14 days and expiry window 60 days. Click **Run agents**, then **Review plan**. Inspect evidence, edit quantities if desired, approve or reject.
+5. Approve and check the distinct purchase-order receipt, the supplier-service record, and the CSV export. Recorded orders are demonstration records only, not orders sent to a real supplier.
+
+## Linux/macOS
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python start.py
+```
+The production frontend is included. To modify/rebuild its source: install Node.js 20+, run `cd frontend && npm ci && npm run build` and return to root. Then restart.
+
+## Two deployment modes
+Default **demo**: two cooperating deterministic operational agents with actual analytics and HTTP tool execution. A synthetic dataset is generated locally on first launch (12 products, 3 fictional suppliers and 30 dated sales observations per product). No API key required. The UI labels the offline planner and demo data; do not describe this as a live LLM run.
+
+**LLM-enabled**: copy .env.example to .env and fill LLM_API_KEY, LLM_MODEL, and LLM_BASE_URL compatible with your provider's chat/completions and function calling. Use LLM_STRICT=1 for judging so a provider failure is visible, not silently replaced by offline mode. Restart. The planner calls the model, then each agent independently invokes its own allowed function tools. The LLM never sends orders or performs numeric calculations. Inspect model and tool-loop events on the execution trace. No provider credentials are included; live LLM execution must be verified by the team with their own credentials. Provider compatibility and cost must be confirmed. A provider with no function calling will not satisfy the live-agent path.
+
+## Architecture and tools
+React/TypeScript/Tailwind and Recharts frontend served by FastAPI (8000). A distinct FastAPI tool service (8001) persists operational inventory/supplier/order records in its own SQLite database; the core app uses a separate SQLite DB for settings, sessions (signed token), runs, events, decisions and receipts.
+
+- Tool 1: GET /inventory — real database query for products, expiry batches, sales, outstanding quantities and timestamps.
+- Tool 2: GET /suppliers — real query for prices, minimum orders, bonuses, lead times and current stock.
+- Action: POST /orders — writes an idempotent purchase-order record to the separate service only after approval, checks updated quotes and pending orders, reserves demo supplier stock, then GET /orders independently verifies the write.
+- The two tools are distinct functions on a locally hosted external-to-core API service; they are not separate third-party vendors. All sample data and supplier identities are fictional. Confirm with the RoboCraft jury whether this satisfies their external-tool criterion. Set PHARMAGUARD_TOOL_URL to an authorized compatible external service to integrate real operations.
+
+## Input and settings
+Import CSV / XLSX from Data management. Download the template. Required headers: sku,name,category,cost,minimum,batch_id,quantity,expiry. Optional daily_sales supplies one observation for the current date; it does not fabricate a historical time series. Expiry format YYYY-MM-DD. Duplicate batch IDs within a file and inconsistent product fields are rejected. Existing batch IDs update quantities/expiry. Existing records remain unless explicitly updated. Supplier offers are editable via Suppliers; use supplier ID, product, current price, availability, lead times and bonus rules. No patient data is permitted.
+ 
+Default budget and thresholds can be changed from Settings. Use English/Arabic switch (RTL). Aggregate sales series and inventory risk are derived from actual stored demo observations. Dates in generated data follow local system clock. 
+
+## Tests
+```sh
+python tests/test_integration.py
+```
+Starts isolated temporary databases and both HTTP services on 18000/18001. For real-browser smoke checks, install Playwright and Chromium:
+```sh
+pip install playwright
+python -m playwright install chromium
+python tests/test_browser.py
+```
+Set CHROMIUM_EXECUTABLE to an available browser executable if necessary. Screenshots in outputs/ are evidence of one local demo test, not a live provider verification. Use a fresh data directory for a clean demonstration: stop the app, back up data/*.sqlite, then run with a new PHARMAGUARD_DATA_DIR. Do not delete operational data.
+
+## Security and limitations
+Default localhost only. For private mode configure PHARMAGUARD_MODE=private, PHARMAGUARD_PASSWORD, PHARMAGUARD_SESSION_SECRET and PHARMAGUARD_TOOL_KEY; no default sample data are seeded. This is a single-pharmacist workspace; production accounts, roles, tenant isolation, HTTPS, rate limiting, backups, procurement receiving/cancellation, POS connectors, external notifications, and real supplier integration are not completed. Demo supplier availability is reserved after approval, not a real financial transaction. Statistical forecasts are approximate and limited by recorded history; no medical recommendations. Stale quote and pending-order changes require a fresh analysis. Full live LLM testing and third-party integrations need credentials and authorization. 
+
+## Competition restriction
+See docs/COMPLIANCE.md. The previously supplied RoboCraft 2.0.0 Phase Two guide specifies deadline December 15, 2026, and requires written approval for changing the original problem/track. This package does not establish eligibility, official submission, or judge acceptance.
+
+## Evidence
+`outputs/PharmaGuard_Offline_Demo.mp4` contains a screen recording of the actual offline demo workflow (not an animated mockup). See `outputs/` for screenshots and `docs/COMPLIANCE.md` for outstanding judging criteria. Browser testing used a headless Chromium engine and validated desktop/RTL mobile navigation; a live model was not tested.
+
+## Vercel hosted demo
+Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py. This adapter runs the analytics and supplier tools in one function with isolated temporary SQLite files. It starts in Arabic. Sessions can reset on a cold start, after instance rotation or cleanup. No durable storage, live LLM, real orders or file uploads are enabled on this public demo. Use fictional data only. For the two-process competition workflow run start.py locally. The deployment itself requires a Vercel account with project creation rights.
