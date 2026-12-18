@@ -36,8 +36,15 @@ with tempfile.TemporaryDirectory() as d:
             page.wait_for_timeout(1600 if os.getenv("RECORD_DEMO")=="1" else 0)
             page.get_by_role("button",name="Review plan").click()
             page.wait_for_timeout(1600 if os.getenv("RECORD_DEMO")=="1" else 0)
+            assert "fewest days" in page.locator(".funding").inner_text()
+            assert page.locator(".print-order").count()==0
             page.get_by_role("button",name="Approve & record").click()
             page.get_by_text("Approval recorded. Check the receipt below.").wait_for()
+            assert page.locator(".why textarea").first.input_value().find("undefined")==-1
+            page.emulate_media(media="print")
+            assert page.locator(".print-order").is_visible()
+            page.pdf(path=str(OUT/"order.pdf"),format="A4")
+            page.emulate_media(media="screen")
             page.evaluate("window.scrollTo(0,0)")
             page.screenshot(path=OUT/"purchasing.png",full_page=True)
             assert page.get_by_text("Verified order in the demo supplier database.").is_visible()
@@ -47,6 +54,13 @@ with tempfile.TemporaryDirectory() as d:
                 page.get_by_role("button",name=name,exact=True).click()
                 page.get_by_role("heading",name=title,exact=True).wait_for()
             page.get_by_title("Change language").click()
+            for name in ["المخزون","الموردون","التقارير","الإعدادات"]:
+                page.get_by_role("button",name=name,exact=True).click()
+                if name=="المخزون":
+                    assert "أقرب انتهاء" in page.get_by_role("row").filter(has_text="Hand Sanitizer").inner_text()
+                if name=="الموردون":
+                    page.get_by_text("مدة التوريد",exact=False).first.wait_for()
+                    assert "1 أيام" not in page.locator("body").inner_text()
             page.get_by_role("button",name="نظرة عامة").click()
             page.get_by_role("heading",name="نظرة عامة على الصيدلية").wait_for()
             page.screenshot(path=OUT/"ar.png",full_page=True)
