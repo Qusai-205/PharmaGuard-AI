@@ -1,0 +1,17 @@
+{
+  "name": "portable",
+  "version": "1.0.0",
+  "description": "",
+  "main": "engine.js",
+  "scripts": {
+    "build": "python build.py"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "papaparse": "^5.7.2",
+    "read-excel-file": "^5.8.8"
+  }
+}
