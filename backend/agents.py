@@ -63,25 +63,37 @@ def inventory_analysis(snapshot,horizon,expiry_days):
     for p in snapshot["items"]:
         daily,confidence,observations=forecast(p["sales"])
         available=0;expiring=0;expired=0;near=[]
-        for b in p["batches"]:
+        for b in sorted(p["batches"],key=lambda row:row["expiry"]):
             d=(date.fromisoformat(b["expiry"])-date.today()).days
             if d<0:expired+=b["quantity"]
             else:
                 available+=b["quantity"]
-                if d<=expiry_days:expiring+=b["quantity"];near.append({"batch":b["id"],"days":d,"quantity":b["quantity"]})
-        # A close-expiry batch may not cover the entire target horizon.
-        usable=sum(b["quantity"] for b in p["batches"] if (date.fromisoformat(b["expiry"])-date.today()).days>=horizon)
+                if d<=expiry_days:expiring+=b["quantity"]
+                if d<=max(expiry_days,horizon,p.get("lead") or 0):near.append({"batch":b["id"],"days":d,"quantity":b["quantity"]})
+        # FEFO: earlier batches consume forecast demand first. Expiry day is included.
+        allocated=0
+        for batch in near:
+            capacity=max(0,math.floor((batch["days"]+1)*daily)-allocated)
+            sold=min(batch["quantity"],capacity)
+            allocated+=sold
+            batch["unsold"]=batch["quantity"]-sold if observations else None
+        at_risk=sum(x["unsold"] or 0 for x in near if x["days"]<=expiry_days) if observations else None
+        usable=available-sum(x["unsold"] or 0 for x in near if x["days"]<max(horizon,p.get("lead") or 0))
         pending=p.get("pending",0)
         days=round(available/daily,1) if daily>0 else None
         limited=confidence=="insufficient"
-        need=max(0,max(p["minimum"],math.ceil(daily*horizon))-usable-pending)
-        stock_risk=available<p["minimum"] or (days is not None and days<=horizon and need>0)
+        safety=p["minimum"]
+        lead=p.get("lead")
+        reorder=math.ceil(daily*lead)+safety if lead is not None else None
+        target=math.ceil(daily*max(horizon,lead or 0))+safety
+        need=max(0,target-usable-pending)
+        stock_risk=need>0 and (usable+pending <= (reorder if reorder is not None else target) or days is not None and days<=horizon)
         stagnant=available>0 and (sum(x["quantity"] for x in p["sales"][:30])<=1 and observations>=14)
         risks=[]
         if stock_risk:risks.append("stock")
         if expiring or expired:risks.append("expiry")
         if stagnant:risks.append("stagnant")
-        results.append({"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
+        results.append({"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
     return results
 
 def quote(o,q):
@@ -116,11 +128,16 @@ def procurement_plan(findings,offers,budget):
             q=lo;bonus,cost=quote(o,q);coverage=min(p["need"],q+bonus)
             late=max(0,o["lead_days"]-(p["days_cover"] if p["days_cover"] is not None else o["lead_days"]))
             options.append(((-coverage,late,cost,o["lead_days"],q),o,q,bonus,cost,coverage))
-        if not options:gaps.append({"sku":p["sku"],"name":p["name"],"reason":"No quote within budget or supplier stock"});continue
+        if not options:
+            quotes=[o for o in offers if o["sku"]==p["sku"]]
+            valid=[o for o in quotes if o["stock"]>=o["min_order"]+quote(o,o["min_order"])[0]]
+            gaps.append({"sku":p["sku"],"name":p["name"],"missing":p["need"],"remaining":remaining,"reason":"budget" if valid else "stock" if quotes else "quote"})
+            continue
         _,o,q,bonus,cost,coverage=min(options,key=lambda x:x[0])
         remaining=round(remaining-cost,2)
         lines.append({"sku":p["sku"],"name":p["name"],"supplier":o["supplier"],"supplier_id":o["supplier_id"],"offer_id":o["id"],"quantity":q,"bonus":bonus,"price":o["price"],"cost":cost,"lead_days":o["lead_days"],"min_order":o["min_order"],"stock":o["stock"],"bonus_every":o["bonus_every"],"bonus_units":o["bonus_units"],"needed":p["need"],"expected_pending":p["pending"],"reason":f"Covers {coverage}/{p['need']} units; delivery {o['lead_days']} days; selected within remaining budget."})
-        if coverage<p["need"]:gaps.append({"sku":p["sku"],"name":p["name"],"reason":f"{p['need']-coverage} units not covered"})
+        if coverage<p["need"]:
+            gaps.append({"sku":p["sku"],"name":p["name"],"missing":p["need"]-coverage,"remaining":remaining,"reason":"stock" if q+1+quote(o,q+1)[0]>o["stock"] else "budget"})
     return lines,gaps,remaining
 
 def llm_agent_tools(agent, goal, instructions, tools, required, log):
@@ -204,3 +221,24 @@ def run_agents(goal,scope,horizon,expiry_days,budget,log):
     if plan["llm"] and not (inventory_live and procurement_live):plan["engine"]+=" (partially deterministic tool execution)"
     log("System","Human approval gate","waiting","No external order has been recorded.")
     return {"plan":plan,"findings":findings,"lines":state["lines"],"gaps":state["gaps"],"budget":budget,"remaining":state["remaining"],"total":round(budget-state["remaining"],2),"data_as_of":snap["as_of"],"demo":snap["demo"]}
+
+def backtest(items):
+    # Fixed origin, last 14 calendar days held out, no future data used for planning.
+    metrics=[dict(abs_error=0,empty_days=0,expired=0) for _ in range(2)]
+    n=0
+    for p in items:
+        data=p["sales"]
+        if len(data)<44 or any((date.fromisoformat(data[i]["day"])-date.fromisoformat(data[i+1]["day"])).days!=1 for i in range(43)):continue
+        train=data[14:44];actual=list(reversed(data[:14]))
+        for m,pred in zip(metrics,[sum(d["quantity"] for d in train[:7])/7,forecast(train)[0]]):
+            stock=math.ceil(pred*14)+p["minimum"]
+            for row in actual:
+                m["abs_error"]+=abs(row["quantity"]-pred)
+                if stock<row["quantity"]:m["empty_days"]+=1
+                stock=max(0,stock-row["quantity"])
+            m["expired"]+=stock*p["cost"]
+        n+=1
+    for m in metrics:
+        m["mae"]=round(m.pop("abs_error")/(14*n),2) if n else None
+        m["expired"]=round(m["expired"],2)
+    return {"count":n,"baseline":metrics[0],"model":metrics[1]}

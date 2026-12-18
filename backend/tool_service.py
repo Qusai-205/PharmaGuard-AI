@@ -56,9 +56,13 @@ def seed(c):
     for i,(sku,name,cat,cost,mn,qty,days,demand) in enumerate(products):
         c.execute("INSERT INTO products VALUES(?,?,?,?,?,?)",(sku,name,cat,cost,mn,now()))
         c.execute("INSERT INTO batches VALUES(?,?,?,?)",(f"{sku}-A",sku,qty,(today+timedelta(days=days)).isoformat()))
-        for offset in range(30):
-            q=max(0,demand+(1 if (offset+i)%5==0 else -1 if (offset+i)%7==0 else 0)) if demand else 0
-            c.execute("INSERT INTO sales VALUES(?,?,?)",(sku,(today-timedelta(days=29-offset)).isoformat(),q))
+        for offset in range(84):
+            weekday=(today-timedelta(days=83-offset)).weekday()
+            q=round(demand*[1,.9,1.15,1.1,1.45,.42,.83][weekday])
+            if offset in (24,59,79) and i in (0,5,7):q+=demand*3
+            if i==6:q=int(offset%20==0)
+            if i==3:q=int(offset%3==0)
+            c.execute("INSERT INTO sales VALUES(?,?,?)",(sku,(today-timedelta(days=83-offset)).isoformat(),q))
         for j,sid in enumerate(["S-01","S-02","S-03"]):
             c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?,?,?)",(f"{sku}-{sid}",sku,sid,round(cost*(1+[-.06,-.11,.09][j]),2),180 if j!=1 else 100,5 if j==1 else 1,10 if j==1 else 0,1 if j==1 else 0))
 initialize()
@@ -75,7 +79,9 @@ def inventory():
         rows=c.execute("SELECT * FROM products ORDER BY sku").fetchall()
         result=[]
         for r in rows:
-            x=dict(r);x["batches"]=[dict(b) for b in c.execute("SELECT * FROM batches WHERE sku=? ORDER BY expiry",(r["sku"],))]
+            x=dict(r)
+            x["lead"]=c.execute("SELECT MIN(s.lead_days) FROM suppliers s JOIN offers o ON s.id=o.supplier_id WHERE o.sku=? AND o.stock>=o.min_order",(r["sku"],)).fetchone()[0]
+            x["batches"]=[dict(b) for b in c.execute("SELECT * FROM batches WHERE sku=? ORDER BY expiry",(r["sku"],))]
             x["sales"]=[dict(s) for s in c.execute("SELECT day,quantity FROM sales WHERE sku=? ORDER BY day DESC LIMIT 90",(r["sku"],))]
             x["pending"]=sum(sum(int(l["quantity"])+int(l.get("bonus",0)) for l in json.loads(o["details"])["lines"] if l["sku"]==r["sku"]) for o in c.execute("SELECT details FROM orders WHERE status='recorded'"))
             result.append(x)
@@ -84,7 +90,12 @@ def inventory():
 @app.get("/suppliers",dependencies=[Depends(authorize)])
 def suppliers():
     with connect() as c:
-        return {"suppliers":[dict(x) for x in c.execute("SELECT * FROM suppliers")],"offers":[dict(x) for x in c.execute("SELECT o.*,s.name supplier,s.lead_days FROM offers o JOIN suppliers s ON s.id=o.supplier_id ORDER BY o.sku,o.price")],"as_of":now(),"demo":MODE=="demo"}
+        scores={}
+        if MODE=="demo":
+            for j in range(3):
+                receipts=[(i%10>=j+1,100,100-(i*(j+1)%14),100,100+i%3+j) for i in range(20)]
+                scores[f"S-0{j+1}"]={"on_time":round(sum(x[0] for x in receipts)*100/len(receipts),1),"fill":round(sum(x[2] for x in receipts)*100/sum(x[1] for x in receipts),1),"variance":round((sum(x[4] for x in receipts)/sum(x[3] for x in receipts)-1)*100,1)}
+        return {"suppliers":[{**dict(x),"metrics":scores.get(x["id"])} for x in c.execute("SELECT * FROM suppliers")],"offers":[dict(x) for x in c.execute("SELECT o.*,s.name supplier,s.lead_days FROM offers o JOIN suppliers s ON s.id=o.supplier_id ORDER BY o.sku,o.price")],"as_of":now(),"demo":MODE=="demo"}
 
 class ImportPayload(BaseModel):
     rows:list[dict]=Field(min_length=1,max_length=10000)
@@ -94,10 +105,13 @@ def import_inventory(payload:ImportPayload):
     cleaned=[];seen=set();product_metadata={}
     for i,r in enumerate(payload.rows,2):
         try:
+            if any(r.get(k) in (None,"") for k in ("sku","name","batch_id","expiry","quantity","cost","minimum")):raise ValueError("Missing field")
+            if any(str(v).lstrip().startswith(("=","+","-","@")) for v in r.values()):raise ValueError("Invalid value")
+            if any(not str(r.get(k) or 0).isdigit() for k in ("quantity","minimum","daily_sales")):raise ValueError("Invalid quantity")
             sku=str(r["sku"]).strip();name=str(r["name"]).strip();category=str(r.get("category","Other")).strip()
             batch=str(r["batch_id"]).strip();qty=int(r["quantity"]);exp=date.fromisoformat(str(r["expiry"])[:10]).isoformat()
             cost=round(float(r["cost"]),2);minimum=int(r["minimum"]);sales=int(r.get("daily_sales") or 0)
-            if not sku or not name or not batch or qty<0 or not math.isfinite(cost) or cost<0 or minimum<0 or sales<0 or not all(map(lambda x:len(x)<=150,[sku,name,batch,category])) or batch in seen:raise ValueError("invalid or duplicate batch")
+            if max(qty,minimum,sales,cost)>10000000 or not sku or not name or not batch or qty<0 or not math.isfinite(cost) or cost<0 or minimum<0 or sales<0 or not all(map(lambda x:len(x)<=150,[sku,name,batch,category])) or batch in seen:raise ValueError("invalid or duplicate batch")
             if sku in product_metadata and product_metadata[sku]!=(name,category,cost,minimum,sales):raise ValueError("inconsistent product metadata across batches")
             product_metadata[sku]=(name,category,cost,minimum,sales); seen.add(batch);cleaned.append((sku,name,category,cost,minimum,batch,qty,exp,sales,"daily_sales" in r and r.get("daily_sales") not in (None,"")))
         except (ValueError,TypeError,KeyError,OverflowError) as e: raise HTTPException(422,f"Row {i}: {e}") from e

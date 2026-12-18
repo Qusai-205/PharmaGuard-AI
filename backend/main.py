@@ -1,4 +1,5 @@
 """PharmaGuard AI application API; serves compiled React SPA."""
+import zipfile
 import csv, io, json, os, secrets, sqlite3, uuid, base64, hmac, hashlib, time
 from datetime import date, datetime
 from contextlib import contextmanager
@@ -9,7 +10,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from openpyxl import load_workbook
-from .agents import tool, ToolError, inventory_analysis, run_agents, utc, quote
+from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.getenv("PHARMAGUARD_DATA_DIR",ROOT/"data"));DATA.mkdir(exist_ok=True,parents=True)
@@ -74,7 +75,7 @@ def overview():
     with conn() as c:
         runs=[dict(r) for r in c.execute("SELECT id,created,goal,status FROM runs ORDER BY created DESC LIMIT 30")]
     orders=external("/orders")["orders"]
-    return {"items":items,"as_of":snapshot["as_of"],"demo":snapshot["demo"],"settings":s,"runs":runs,"orders":orders,"metrics":{"products":len(items),"stock_risk":sum("stock" in p["risks"] for p in items),"expiry":sum("expiry" in p["risks"] for p in items),"stagnant":sum(p["stagnant"] for p in items),"stock_value":round(sum(p["available"]*p["cost"] for p in items),2),"expiry_value":round(sum((p["expiry_qty"]+p["expired"])*p["cost"] for p in items),2),"pending_runs":sum(r["status"]=="awaiting_approval" for r in runs)}}
+    return {"backtest":backtest(items),"items":items,"as_of":snapshot["as_of"],"demo":snapshot["demo"],"settings":s,"runs":runs,"orders":orders,"metrics":{"products":len(items),"stock_risk":sum("stock" in p["risks"] for p in items),"expiry":sum("expiry" in p["risks"] for p in items),"stagnant":sum(p["stagnant"] for p in items),"stock_value":round(sum(p["available"]*p["cost"] for p in items),2),"expiry_value":round(sum((p["expiry_qty"]+p["expired"])*p["cost"] for p in items),2),"pending_runs":sum(r["status"]=="awaiting_approval" for r in runs)}}
 @app.get("/api/suppliers",dependencies=[Depends(auth)])
 def supplier_list():return external("/suppliers")
 @app.get("/api/runs",dependencies=[Depends(auth)])
@@ -161,16 +162,19 @@ class FileImport(BaseModel):
 def import_file(payload:FileImport):
     try:
         content=base64.b64decode(payload.content,validate=True)
-        if len(content)>10_000_000:raise ValueError("Maximum 10MB")
+        if len(content)>2_000_000:raise ValueError("Maximum 2 MB")
         if payload.filename.lower().endswith(".csv"):rows=list(csv.DictReader(io.StringIO(content.decode("utf-8-sig"))))
         elif payload.filename.lower().endswith(".xlsx"):
-            wb=load_workbook(io.BytesIO(content),read_only=True,data_only=True);it=wb.active.values;header=next(it);rows=[dict(zip(header,[x.isoformat() if isinstance(x,(date,datetime)) else x for x in r])) for r in it if any(x is not None for x in r)];wb.close()
+            with zipfile.ZipFile(io.BytesIO(content)) as archive:
+                if sum(f.file_size for f in archive.infolist())>8000000:raise ValueError("Workbook too large")
+            wb=load_workbook(io.BytesIO(content),read_only=True,data_only=True);it=wb.active.iter_rows(max_col=10,max_row=502,values_only=True);header=next(it);rows=[{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in zip(header,r) if k is not None} for r in it if any(x is not None for x in r)];wb.close()
         else:raise ValueError("Use .csv or .xlsx")
-        if not rows:raise ValueError("No data rows")
+        if not rows or len(rows)>500:raise ValueError("Expected 1-500 rows")
+        if set(rows[0])-set("sku name category cost minimum batch_id quantity expiry daily_sales".split()):raise ValueError("Use the provided template")
         output=external("/inventory/import","POST",{"rows":rows})
         with conn() as c:c.execute("INSERT INTO imports(created,filename,rows,products) VALUES(?,?,?,?)",(utc(),payload.filename,output["rows"],output["products"]))
         return output
-    except (ValueError,UnicodeError,StopIteration) as e:raise HTTPException(422,str(e)) from e
+    except (ValueError,UnicodeError,StopIteration,zipfile.BadZipFile,KeyError,TypeError,IndexError,SyntaxError) as e:raise HTTPException(422,str(e)) from e
 @app.get("/api/template",dependencies=[Depends(auth)])
 def sample_template():
     return Response("sku,name,category,cost,minimum,batch_id,quantity,expiry,daily_sales\nPG-NEW,Example product,General,2.50,10,PG-NEW-A,5,2027-12-31,3\n",media_type="text/csv",headers={"Content-Disposition":'attachment; filename="inventory_template.csv"'})
