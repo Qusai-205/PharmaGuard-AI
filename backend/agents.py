@@ -102,7 +102,7 @@ def quote(o,q):
 
 def procurement_plan(findings,offers,budget):
     remaining=round(budget,2);lines=[];gaps=[]
-    eligible=sorted([p for p in findings if "stock" in p["risks"] and p["need"]>0],key=lambda p:(p["days_cover"] if p["days_cover"] is not None else 999,-p["need"]))
+    eligible=sorted([p for p in findings if "stock" in p["risks"] and p["need"]>0],key=lambda p:(p["days_cover"] if p["days_cover"] is not None else math.inf,-p["need"]))
     for p in eligible:
         options=[]
         for o in (x for x in offers if x["sku"]==p["sku"]):
@@ -139,6 +139,14 @@ def procurement_plan(findings,offers,budget):
         if coverage<p["need"]:
             gaps.append({"sku":p["sku"],"name":p["name"],"missing":p["need"]-coverage,"remaining":remaining,"reason":"stock" if q+1+quote(o,q+1)[0]>o["stock"] else "budget"})
     return lines,gaps,remaining
+
+def funding_estimate(findings,offers,budget):
+    # Enough to buy all quoted stock. Keep the same lead-time, bonus and MOQ rules.
+    ceiling=sum(math.ceil(o["price"]*o["stock"]) for o in offers)
+    full,blocked,_=procurement_plan(findings,offers,ceiling)
+    total=round(sum(line["cost"] for line in full),2)
+    return {"total":total,"extra":max(0,round(total-budget,2)),
+            "blocked":[{"name":x["name"],"missing":x["missing"]} for x in blocked]}
 
 def llm_agent_tools(agent, goal, instructions, tools, required, log):
     """Real OpenAI-compatible function-calling loop; tools execute only on the backend.
@@ -211,6 +219,7 @@ def run_agents(goal,scope,horizon,expiry_days,budget,log):
         if not state.get("optimized"):
             if focus in {"all","stock"}:
                 state["lines"],state["gaps"],state["remaining"]=procurement_plan(findings,state["suppliers"]["offers"],budget)
+                state["funding"]=funding_estimate(findings,state["suppliers"]["offers"],budget)
                 log("Procurement Agent","Optimize order","success",f"{len(state['lines'])} proposed lines; JOD {budget-state['remaining']:.2f}")
             else:log("Procurement Agent","No purchase required","success","Review-only goal")
             state["optimized"]=True
@@ -220,7 +229,7 @@ def run_agents(goal,scope,horizon,expiry_days,budget,log):
     plan["inventory_tool_calling"]=inventory_live;plan["procurement_tool_calling"]=procurement_live
     if plan["llm"] and not (inventory_live and procurement_live):plan["engine"]+=" (partially deterministic tool execution)"
     log("System","Human approval gate","waiting","No external order has been recorded.")
-    return {"plan":plan,"findings":findings,"lines":state["lines"],"gaps":state["gaps"],"budget":budget,"remaining":state["remaining"],"total":round(budget-state["remaining"],2),"data_as_of":snap["as_of"],"demo":snap["demo"]}
+    return {"funding":state.get("funding"),"plan":plan,"findings":findings,"lines":state["lines"],"gaps":state["gaps"],"budget":budget,"remaining":state["remaining"],"total":round(budget-state["remaining"],2),"data_as_of":snap["as_of"],"demo":snap["demo"]}
 
 def backtest(items):
     # Fixed origin, last 14 calendar days held out, no future data used for planning.
