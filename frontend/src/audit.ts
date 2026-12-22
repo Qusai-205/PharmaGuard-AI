@@ -79,12 +79,15 @@ export function parseCSV(txt:string){
 }
 export function extract(txt:string,z:Source){
  const result:RecordSet[Source]={}
- const aliases:Record<string,Field>={member:'member',beneficiary:'member',product:'product',drug:'product',strength:'strength',qty:'quantity',quantity:'quantity',insurer:'insurer',price:'price',share:'share',decision:'decision','المنتفع':'member','الصنف':'product','الدواء':'product','التركيز':'strength','الكمية':'quantity','شركة التأمين':'insurer','السعر':'price','نسبة التحمل':'share','الموافقة':'decision'}
+ const aliases:Record<string,Field>={'رمز المنتفع':'member','رقم المنتفع':'member','رمز المستفيد':'member','اسم الصنف':'product','اسم الدواء':'product','سعر الوحدة':'price','نسبة التحمل':'share','نسبة التحمل %':'share','قرار التأمين':'decision','member id':'member','beneficiary code':'member','product name':'product','unit price':'price','patient share':'share','insurance company':'insurer',member:'member',beneficiary:'member',product:'product',drug:'product',strength:'strength',qty:'quantity',quantity:'quantity',insurer:'insurer',price:'price',share:'share',decision:'decision','المنتفع':'member','الصنف':'product','الدواء':'product','التركيز':'strength','الكمية':'quantity','شركة التأمين':'insurer','السعر':'price','الموافقة':'decision'}
  for(const line of txt.split(/\r?\n/)){
-  const m=line.match(/^\s*([^:=]+)\s*[:=]\s*(.+?)\s*$/);if(!m)continue
+  const clean=line.replace(/[\u200e\u200f\u061c]/g,'').trim()
+  const m=clean.match(/^\s*([^:=：]+?)\s*[:=：]\s*(.+?)\s*$/)||clean.match(/^(.+?)\s+[-–—]\s+(.+)$/)
+  if(!m)continue
+  if(!Object.prototype.hasOwnProperty.call(aliases,normalize(m[1]))&&Object.prototype.hasOwnProperty.call(aliases,normalize(m[2]))) [m[1],m[2]]=[m[2],m[1]]
   const k=aliases[normalize(m[1])];if(!k||!columns[z].includes(k))continue
   if(k==='decision')result[k]=['approved','مقبول'].includes(normalize(m[2]))?'approved':['denied','مرفوض'].includes(normalize(m[2]))?'denied':''
-  else result[k]=m[2].slice(0,100)
+  else result[k]=(k==='share'?m[2].replace(/[%٪]$/,'').trim():m[2]).slice(0,100)
  }
  return result
 }
@@ -112,4 +115,27 @@ export function explain(data:RecordSet,t:Tr){
 export function blocked(issues:Issue[],t:Tr){
  const reason=issues.find(i=>i.key==='member')||issues.find(i=>!['signed','attachment'].includes(i.key))
  return t('Cannot calculate: ','لا يمكن الحساب: ')+(reason?.key==='member'&&reason.bad?t('beneficiary mismatch','المنتفع غير متطابق'):reason?.text||t('check values','راجع القيم'))
+}
+
+import {compact,type Readout} from './readImage'
+export function readFields(text:string,source:Source,result:Readout|null,records:RecordSet,t:Tr){
+ const lines=text.split(/\r?\n/).map(line=>({line,values:extract(line,source)}))
+ return columns[source].filter(k=>k!=='signed'&&k!=='attachment').map(k=>{
+  const found=lines.filter(l=>l.values[k]!==undefined)
+  const value=found[0]?.values[k]||''
+  const original=found.length===1&&result?.text.split(/\r?\n/).includes(found[0].line)
+  const match=original?result?.lines.filter(l=>l.key===compact(found[0].line)):[]
+  const score=match?.length===1?match[0].confidence:null
+  const numeric=['quantity','share','price'].includes(k)
+  const n=decimal(value)
+  const conflicts=sources.some(z=>z!==source&&records[z][k]&&(numeric?decimal(records[z][k])!==n:normalize(records[z][k])!==normalize(value)))
+  const reason=found.length>1?t('Repeated label','تسمية مكررة'):!value?t('Missing','لم يُقرأ'):
+    k==='member'&&/\d[oil]\d/i.test(value)?t('Possible letter / digit mix','اشتباه خلط حرف برقم'):
+    numeric&&(!Number.isFinite(n)||k==='quantity'&&(!Number.isInteger(n)||n<1)||k==='share'&&n>100)?t('Invalid number','رقم غير صالح'):
+    conflicts?t('Differs from another source','يختلف عن مستند آخر'):
+    k==='member'?t('Verify code character by character','دقّق الرمز حرفًا حرفًا'):
+    result?.arabic&&(numeric||k==='strength')?t('Verify Arabic numerals','تحقّق من الأرقام العربية'):
+    score===null?t('No score','بلا درجة'):score<85?t('Low OCR score','درجة قراءة منخفضة'):''
+  return {k,value,score,reason,duplicate:found.length>1}
+ })
 }

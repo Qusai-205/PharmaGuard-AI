@@ -20,8 +20,8 @@ export async function readImage(file:File,arabic:boolean,progress:(n:number)=>vo
 
   worker=await w.Tesseract.createWorker(lang,1,{langPath:'./',workerPath,workerBlobURL:false,corePath:'bundled.js',cacheMethod:'none',logger:(m:any)=>{if(m.status==='recognizing text')progress(Math.round(m.progress*100))}})
   await worker.setParameters({tessedit_pageseg_mode:'6'})
-  const result=await worker.recognize(file)
-  return String(result.data.text).trim()
+  const result=await worker.recognize(file,{rotateAuto:true},{text:true,tsv:true})
+  return {text:String(result.data.text).trim(),lines:confidences(result.data.tsv||''),arabic,angle:Math.round((Number(result.data.rotateRadians)||0)*1800/Math.PI)/10} as Readout
  }finally{if(worker)await worker.terminate();URL.revokeObjectURL(workerPath)}
 }
 
@@ -35,4 +35,18 @@ export async function exampleScan(){
  ;['Member: BX123','Product: Dermal Cream','Strength: 1%','Quantity: 3','Insurer: Demo A','Price: 12','Share: 10'].forEach((text,i)=>ctx.fillText(text,48,70+i*74))
  const blob=await new Promise<Blob>((ok,fail)=>c.toBlob(b=>b?ok(b):fail(Error())))
  return new File([blob],'dispensing.png',{type:'image/png'})
+}
+
+export type Readout={text:string;lines:{key:string;confidence:number}[];arabic:boolean;angle:number}
+export const compact=(s:string)=>s.replace(/[\s\u200e\u200f\u061c]/g,'').toLowerCase()
+function confidences(tsv:string){
+ const lines=new Map<string,{words:string[];scores:number[]}>()
+ for(const row of tsv.split('\n')){
+  const cells=row.split('\t')
+  if(cells[0]!=='5'||!cells[11]?.trim()||!(Number(cells[10])>=0))continue
+  const id=cells.slice(1,5).join('.')
+  const line=lines.get(id)||{words:[],scores:[]}
+  line.words.push(cells[11]);line.scores.push(+cells[10]);lines.set(id,line)
+ }
+ return [...lines.values()].map(l=>({key:compact(l.words.join('')),confidence:Math.floor(Math.min(...l.scores))}))
 }

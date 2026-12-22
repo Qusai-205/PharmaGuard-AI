@@ -1,8 +1,8 @@
 import React,{useState,useRef,useEffect} from 'react'
 import {ShieldCheck,ChevronLeft,ArrowLeft,Globe,FileCheck2,Boxes,Info,ArrowRight,CheckCircle2,X,Plus,FileUp,Download,Search,AlertTriangle,ClipboardCheck,Printer,Settings2,Camera,ChevronRight,ArrowLeftRight,History,Home,Check,FileText,CornerDownLeft,ScanLine,Trash2} from 'lucide-react'
 import Papa from 'papaparse'
-import {Entry,Tr,Source,Field,Policy,entry,samples,assess,columns,sources,fields,labels,policies,decimal,money,template,parseCSV,extract,normalize,blocked,explain} from './audit'
-import {readImage,exampleScan} from './readImage'
+import {Entry,Tr,Source,Field,Policy,entry,samples,assess,columns,sources,fields,labels,policies,decimal,money,template,parseCSV,readFields,normalize,blocked,explain} from './audit'
+import {readImage,exampleScan,type Readout} from './readImage'
 type MailEvent={time:string;recipient:string;status:string}
 type Props={mail?:{enabled:boolean;sandbox:boolean;recipient:string};receipt:(ref:string,amount?:number)=>Promise<any>;ar:boolean;t:Tr;language:()=>void;stock:()=>void;busy:boolean;error:string;password?:React.ReactNode;demo:boolean}
 function Art({stock=false}:{stock?:boolean}){
@@ -30,6 +30,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  const [panel,show]=useState(''),[search,query]=useState(''),[filter,choose]=useState('all'),[flash,say]=useState('')
  const [draft,edit]=useState<Entry|null>(null),[source,src]=useState<Source>('rx'),[company,insurer]=useState('')
  const [note,setNote]=useState(''),[paid,pay]=useState(''),[ocr,scan]=useState(''),[reading,read]=useState(false),[pct,progress]=useState(0),[arabic,arab]=useState(false)
+ const [readout,setReadout]=useState<Readout|null>(null),[reviewed,review]=useState(false)
  const [image,preview]=useState(''),[confirm,verify]=useState(false),[dirty,mark]=useState(false)
  const [guided,guideScan]=useState(false),[approved,approve]=useState(false)
  const [sending,sendBusy]=useState(false),[events,setEvents]=useState<Record<string,MailEvent[]>>({})
@@ -56,7 +57,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  const statuses:Record<string,string>={all:t('All','الكل'),conflict:t('Mismatch','تعارض'),review:t('Missing information','بيانات ناقصة'),clear:t('Matched','متطابق'),checked:t('Reviewed','تم التدقيق'),open:t('New','جديد'),hold:t('On hold','معلّق'),partial:t('Partially paid','مسدّد جزئيًا'),paid:t('Paid','مسدّد'),denied:t('Rejected','مرفوض')}
  const count=(lv:string)=>stats.filter(x=>x.level===lv).length
  const value=(k:Field,v?:string)=>!v?'—':k==='decision'?v==='approved'?t('Approved','مقبول'):v==='denied'?t('Denied','مرفوض'):t('Unknown','غير واضح'):k==='signed'||k==='attachment'?v==='yes'?t('Present','موجود'):v==='no'?t('Missing','غير موجود'):t('Unknown','غير واضح'):v
- function reset(){guideScan(false);approve(false);lock.current++;read(false);scan('');preview('');verify(false);mark(false);setNote('');pay('');say('');show('');edit(null)}
+ function reset(){arab(false);guideScan(false);approve(false);lock.current++;read(false);scan('');setReadout(null);review(false);preview('');verify(false);mark(false);setNote('');pay('');say('');show('');edit(null)}
  function open(id:string){reset();select(id)}
  function home(){if(panel==='edit'&&dirty&&!window.confirm(t('Discard unsaved changes?','تجاهل التغييرات غير المحفوظة؟')))return;open('');setMode('home')}
  function startEdit(r:Entry,z:Source='rx'){reset();src(z);edit(JSON.parse(JSON.stringify(r)));show('edit')}
@@ -65,7 +66,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
   setRows(prev=>prev.some(x=>x.id===r.id)?prev.map(x=>x.id===r.id?updated:x):[updated,...prev]);open(r.id);say(t('Saved for this session','تم الحفظ في هذه الجلسة'))
  }
  const goClaims=()=>{open('');choose('all');query('');setMode('claims')}
- const notice= <div className="cg-foot"><ShieldCheck size={17}/>{t('Use synthetic data only. Claim reviews stay in this tab until reload. Nothing is sent to an insurer.','استخدم بيانات وهمية فقط. تدقيق المطالبات مؤقت داخل هذا التبويب، ولا يُرسل شيء للتأمين.')}</div>
+ const notice= <div className="cg-foot"><ShieldCheck size={17}/>{t('Synthetic records only. Reviews reset on reload. No insurer connection.','استخدم أمثلة وهمية فقط. تُمسح المراجعات عند التحديث. لا يوجد ربط بشركة تأمين.')}</div>
  const actions=<><button className="cg-plain" onClick={()=>help(!guide)}><Info size={17}/>{t('Help','مساعدة')}</button><button className="cg-plain" onClick={p.language}><Globe size={17}/>{ar?'English':'العربية'}</button></>
  const head=<header className="cg-top"><div><button className="cg-brand" onClick={home} dir="ltr"><span><ShieldCheck size={25}/></span>PharmaGuard <em>AI</em></button><nav>{mode==='claims'&&!panel&&<button className="cg-plain cg-switch" onClick={p.stock}><Boxes size={17}/>{t('Pharmacy','الصيدلية')}</button>}{actions}</nav></div></header>
  const hints=guide&&<div className="cg-help"><button onClick={()=>help(false)} aria-label={t('Close','إغلاق')}><X size={18}/></button><b>{t('First visit?','أول مرة هون؟')}</b> {t('Open ClaimGuard, select a case and compare the highlighted fields. Try CG-105 first. To view stock and buying plans, choose Pharmacy management.','افتح تدقيق التأمين، واختَر الحالة CG-105 وشوف الحقول الملوّنة. للمخزون وطلبات الشراء اختَر إدارة الصيدلية.')} </div>
@@ -84,9 +85,11 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  const badge=(lv:string)=><span className={'cg-badge '+lv}>{statuses[lv]}</span>
  const columnsTitle=[t('Line reference','مرجع البند'),t('Product','الصنف'),L.insurer,t('Result','نتيجة المطابقة'),t('Difference','الفرق'),t('Follow-up','المتابعة')]
  const filters=['all','conflict','review','clear','hold','checked','partial','paid','denied']
+ const mailMode=p.mail?.enabled?(p.mail.sandbox?t('Isolated SMTP test inbox','صندوق اختبار SMTP معزول'):t('SMTP configured','بريد SMTP مهيّأ')):t('Email off · Run start-sandbox.bat for SMTP','البريد غير مفعّل هنا · لتجربته شغّل start-sandbox.bat')
  const summary= <><div className="cg-title"><div><span className="cg-kicker">ClaimGuard AI</span><h1>{t('Insurance review','تدقيق التأمين')}</h1><p>{t('Choose a line to see the evidence, or add your own example.','اختَر بندًا لتشوف سبب النتيجة، أو أضف مثالًا من عندك.')}</p></div>
  <div className="cg-actions"><button className="cg-btn light" onClick={()=>show('upload')}><FileUp/>{t('Import CSV','استيراد ملف')}</button><button className="cg-btn" onClick={()=>startEdit(entry())}><Plus/>{t('New claim','مطالبة جديدة')}</button></div></div>
- {p.demo&&<section className="cg-try"><ScanLine/><div><b>{t('Read a document with AI','قراءة مستند بالذكاء الاصطناعي')}</b><div>{t('Try a printed dispensing record against a sample prescription and approval.','جرّب استخراج بيانات سجل صرف مطبوع ومقارنتها بوصفة وموافقة تجريبيتين.')}</div></div><button className="cg-btn" onClick={demoRead}>{t('Try a sample image','جرّب صورة جاهزة')}</button><button className="cg-btn light" onClick={()=>{startEdit(entry());guideScan(true)}}>{t('Upload an image','ارفع صورة')}</button></section>}
+ {p.demo&&<section className="cg-try"><ScanLine/><div><b>{t('Printed document OCR','قراءة مستند بتقنية OCR')}</b><div>{t('Try a printed dispensing record against a sample prescription and approval.','جرّب استخراج بيانات سجل صرف مطبوع ومقارنتها بوصفة وموافقة تجريبيتين.')}</div></div><button className="cg-btn" onClick={demoRead}>{t('Try a sample image','جرّب صورة جاهزة')}</button><button className="cg-btn light" onClick={()=>{startEdit(entry());guideScan(true)}}>{t('Upload an image','ارفع صورة')}</button></section>}
+ {p.demo&&<div className="ocr-mail"><span>{mailMode}</span>{!p.mail?.enabled&&location.protocol!=='file:'&&<a className="cg-plain" href="https://qusai-205.github.io/PharmaGuard-AI/ClaimGuard_SMTP_Demo.mp4" target="_blank" rel="noopener noreferrer">{t('Watch recorded SMTP test · 18s','شاهد تسجيل اختبار البريد · ١٨ ثانية')}</a>}<button className="cg-plain" onClick={()=>{const sample=rows.find(r=>r.ref==='CG-103'&&r.demo);if(sample)open(sample.id)}} disabled={!rows.some(r=>r.ref==='CG-103'&&r.demo)}>{t('Review test receipt CG-103','مراجعة إيصال الاختبار CG-103')}<Arrow size={15}/></button></div>}
  <div className="cg-metrics">{['conflict','review','clear','sum'].map((lv,i)=>{const Icon=[AlertTriangle,FileText,CheckCircle2,ArrowLeftRight][i];return <button key={lv} className={lv} onClick={()=>{choose(lv==='sum'?'all':lv);query('')}}><span><Icon size={19}/>{i===3?t('Total differences','مجموع الفروقات'):statuses[lv]}</span><b>{i===3?currency(stats.reduce((s,x)=>s+(Number.isFinite(x.difference)?x.difference:0),0)):count(lv)}</b></button>})}</div>
  <p className="cg-note">{t('Absolute differences in insurer amounts for comparable lines only. Not confirmed losses.','الفروقات هي مجموع القيم المطلقة لفروق حصة التأمين للبنود القابلة للمقارنة فقط، والخسارة الفعلية غير مؤكدة.')}</p>
  <section className="cg-box"><div className="cg-tools"><h2>{t('Claim lines','بنود المطالبات')} ({view.length})</h2><div className="cg-actions"><label className="cg-search"><Search size={18}/><input aria-label={t('Search claims','بحث المطالبات')} value={search} placeholder={t('Search by reference or item','ابحث بالمرجع أو الصنف')} onChange={e=>query(e.target.value)}/></label>
@@ -134,19 +137,21 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  async function recognize(file?:File,language=arabic){
   if(!file)return
   const current=++lock.current
-  read(true);scan('');progress(0);say('');preview('')
+  read(true);scan('');setReadout(null);review(false);progress(0);say('');preview('')
   try{
    if(!['image/png','image/jpeg','image/webp'].includes(file.type)||file.size>5000000)throw Error()
    const url=URL.createObjectURL(file);preview(url)
    const img=new Image();img.src=url;await img.decode();if(img.width*img.height>12000000)throw Error()
-   const text=await Promise.race([readImage(file,language,n=>{if(current===lock.current)progress(n)}),new Promise<string>((_,fail)=>setTimeout(()=>fail(Error()),60000))])
-   if(!text)throw Error()
-   if(current===lock.current)scan(text)
+   const text=await Promise.race([readImage(file,language,n=>{if(current===lock.current)progress(n)}),new Promise<Readout>((_,fail)=>setTimeout(()=>fail(Error()),60000))])
+   if(!text.text)throw Error()
+   if(current===lock.current){scan(text.text);setReadout(text)}
   }catch{if(current===lock.current)say(t('Image not read. Use a clear printed image or enter the fields manually.','تعذرت القراءة. جرّب صورة مطبوعة أو أدخل البيانات يدويًا.'))}
   finally{if(current===lock.current)read(false)}
  }
- function changeSource(z:Source){lock.current++;src(z);preview('');scan('');read(false);say('')}
- const suggested=extract(ocr,source)
+ function changeSource(z:Source){lock.current++;src(z);preview('');scan('');setReadout(null);review(false);read(false);say('')}
+ const detected=draft&&ocr?readFields(ocr,source,readout,draft.data,t):[]
+ const suggested=Object.fromEntries(detected.filter(d=>d.value&&!d.duplicate).map(d=>[d.k,d.value]))
+ const needsReview=detected.some(d=>d.reason&&d.value&&!d.duplicate)
  const editor=draft&&<section className="cg-box cg-pad">
  <h1>{rows.some(x=>x.id===draft.id)?t('Review source data','مراجعة البيانات'):t('New claim line','بند مطالبة جديد')}</h1>
  <p>{t('Enter one item at a time. Use an anonymous beneficiary code. Leave uncertain values blank.','أدخل صنفًا واحدًا في كل مرة. استخدم رمزًا وهميًا للمنتفع واترك أي معلومة غير مؤكدة فارغة.')}</p>
@@ -156,11 +161,15 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  <p>{t('Local OCR for printed text. Choose a language. Check all suggestions against the original. No handwriting guarantee.','قراءة محلية للنص المطبوع. اختر لغة الصورة وراجع النتيجة مع الأصل. قراءة الخط اليدوي غير مضمونة.')}</p>
  <div className="cg-actions"><select disabled={reading} aria-label={t('Image language','لغة الصورة')} value={arabic?'ar':'en'} onChange={e=>arab(e.target.value==='ar')}><option value="en">English</option><option value="ar">العربية</option></select>
  <input disabled={reading} aria-label={t('Image','الصورة')} type="file" accept="image/png,image/jpeg,image/webp" onChange={e=>{recognize(e.target.files?.[0]);e.target.value=''}}/></div>
+ {arabic&&<p className="cg-stop">{t('Arabic numerals may be misread. Check codes, quantities and strengths against the original.','قد تُقرأ الأرقام العربية بشكل خاطئ. دقّق الرمز والكمية والتركيز مع الأصل.')}</p>}
  {reading&&<p role="status">{t('Reading…','جارٍ تحليل الصورة…')} {pct}%</p>}
  {image&&<p className="cg-trace" role="status">{reading?t('Tesseract LSTM · Reading pixels','Tesseract LSTM · قراءة الصورة'):ocr?t('OCR complete. Fields detected: ','اكتملت قراءة الصورة. عدد الحقول المستخرجة: ')+Object.keys(suggested).length+t(' · Check the text and apply the values. Verify signatures and attachments manually.',' · راجع النص ثم استخدم القيم المقترحة. تحقّق من التوقيع والمرفق يدويًا.'):t('No text detected','لم يُستخرج نص')}</p>}
- {image&&<div className="cg-compare"><img src={image} alt={L[source]}/><textarea aria-label={t('Extracted text','النص المستخرج')} value={ocr} onChange={e=>scan(e.target.value)} rows={6}/></div>}
- {ocr&&<><p>{Object.keys(suggested).length?t('Detected fields','الحقول المقترحة')+' · '+Object.entries(suggested).map(([k,v])=>L[k as Field]+' '+v).join(' / '):t('Use the text above to complete the form. Automatic fields require labels such as Product: or Qty:','انقل القيم المؤكدة من النص أعلاه. الاقتراح التلقائي يحتاج تسميات مثل الصنف أو الكمية يتبعها نقطتان.')}</p>
- {!!Object.keys(suggested).length&&<button className="cg-btn light" onClick={()=>{edit({...draft,history:[t('OCR suggestions applied · ','تطبيق اقتراحات القراءة · ')+L[source]+' · '+Object.keys(suggested).length,...draft.history],data:{...draft.data,[source]:{...draft.data[source],...suggested}}});mark(true);verify(false);say(t('Check the suggested values before saving.','راجع القيم المقترحة قبل الحفظ.'))}}>{t('Apply suggestions','استخدام القيم المقترحة')}</button>}</>}</details>
+ {image&&<div className="cg-compare"><img src={image} alt={L[source]}/><textarea aria-label={t('Extracted text','النص المستخرج')} value={ocr} onChange={e=>{scan(e.target.value);review(false);verify(false)}} rows={6}/></div>}
+ {ocr&&<>
+ <div className="ocr-list">{detected.map(d=><div key={d.k} data-field={d.k} className={'ocr-row '+(d.reason?'check':'ok')}><b>{L[d.k]}</b><bdi>{d.value||'—'}</bdi><span dir="ltr">{d.score===null?'—':d.score+'/100'}</span><span>{d.reason?t('Review · ','يحتاج مراجعة · ')+d.reason:t('Read','مقروء')}</span></div>)}</div>
+ <small>{t('Score = lowest OCR word confidence on the line. Below 85, check the original. Scores do not guarantee accuracy. Edit the text above to correct it. Blank or repeated fields are skipped.','الدرجة هي أقل ثقة لكلمة في السطر. ننبّه تحت ٨٥، والدرجة لا تضمن الصحة. صحّح النص أعلاه عند الحاجة. لا تُنقل الحقول الناقصة أو المكرّرة.')}</small>
+ {needsReview&&<label className="cg-tick"><input type="checkbox" checked={reviewed} onChange={e=>review(e.target.checked)}/>{t('I verified flagged values against the image','تحققت من القيم المنبّه عليها في الصورة')}</label>}
+ {!!Object.keys(suggested).length&&<button className="cg-btn light" disabled={needsReview&&!reviewed} onClick={()=>{edit({...draft,history:[t('OCR suggestions applied · ','تطبيق اقتراحات القراءة · ')+L[source]+' · '+Object.keys(suggested).length,...draft.history],data:{...draft.data,[source]:{...draft.data[source],...suggested}}});changeSource(source);guideScan(false);mark(true);verify(false);say(t('Check the suggested values before saving.','راجع القيم المقترحة قبل الحفظ.'))}}>{t('Apply suggestions','استخدام القيم المقترحة')}</button>}</>}</details>
  <div className="cg-grid">{columns[source].map(k=>{
  const options=k==='decision'?['approved','denied']:k==='signed'||k==='attachment'?['yes','no']:null
  return <label key={k} className="cg-input">{L[k]}{options?<select value={draft.data[source][k]||''} onChange={e=>update(k,e.target.value)}><option value="">{t('Unknown','غير مؤكد')}</option>{options.map(o=><option key={o} value={o}>{value(k,o)}</option>)}</select>:<input maxLength={100} value={draft.data[source][k]||''} onChange={e=>update(k,e.target.value)} placeholder={k==='insurer'?'Demo A':k==='member'?'B-205':k==='strength'?'500 mg':''} list={k==='insurer'?'insurers':undefined}/>}</label>
@@ -202,7 +211,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
    <div className="cg-actions">{(r.stage==='checked'||r.stage==='partial'||r.stage==='paid')&&ready?<><label className="cg-input">{t('Total received in JOD','إجمالي المسدّد بالدينار')}<input inputMode="decimal" value={paid} onChange={e=>pay(e.target.value)}/></label><button className="cg-btn" disabled={!Number.isFinite(decimal(paid))||decimal(paid)>allowed||decimal(paid)<=0} onClick={()=>record(r,{stage:decimal(paid)<allowed?'partial':'paid',paid},t('Payment logged','تسجيل السداد')+' '+paid+' '+note)}>{t('Record payment','تسجيل السداد')}</button><button className="cg-btn light" disabled={!!r.paid} onClick={()=>record(r,{stage:'denied',paid:''},t('Rejection logged','تسجيل الرفض')+' '+note)}>{t('Record rejection','تسجيل رفض الجهة')}</button></>:<>
    <button className="cg-btn" disabled={!ready} onClick={()=>record(r,{stage:'checked'},t('Review confirmed','اعتماد المراجعة')+' '+note)}><Check/>{t('Confirm review','اعتماد المراجعة')}</button>
    <button className="cg-btn light" onClick={()=>record(r,{stage:'hold'},t('On hold','تعليق المراجعة')+' '+note)}>{t('Hold','تعليق')}</button></>}</div>
-   <p>{ready?t('Records a local decision only.','تسجيل محلي فقط دون إرسال.'):t('Resolve every alert before confirming.','عالج التنبيهات قبل الاعتماد.')}</p></div>
+   <p>{ready?t('Review first. Sending requires a separate confirmation.','اعتماد المراجعة خطوة مستقلة. الإرسال يحتاج موافقة ثانية.'):t('Resolve every alert before confirming.','عالج التنبيهات قبل الاعتماد.')}</p></div>
    {canShare&&<div className="cg-send no-print"><h3>{t('Email a test receipt','إرسال إيصال تجريبي بالبريد')}</h3>
    {p.mail?.enabled?<><p dir="ltr">{r.ref} · {currency(allowed)} → {p.mail.recipient}</p>
    <small>{p.mail.sandbox?t('Isolated sandbox. Nothing goes to a public inbox.','خادم اختبار معزول. لن تصل الرسالة لبريد خارجي.'):t('Only the demo reference and amount are sent.','تحتوي الرسالة رقم المطالبة الوهمية ومبلغها فقط.')}</small>

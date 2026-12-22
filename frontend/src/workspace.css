@@ -118,3 +118,9 @@ html[dir=rtl] :is(h1,h2,h3){letter-spacing:0}
 .cg-try>div{flex:1 1 290px}.cg-try>b,.cg-try b{font-size:16px}.cg-amount b.cg-stop,.cg-stop{font-size:13px;color:#9a3f43;line-height:1.6}
 .cg-trace{font-weight:bold;color:#167D7F}.cg-part{margin:7px 0;padding:10px 14px;gap:5px}.cg-part span{font-variant-numeric:tabular-nums}.cg-send{border-block:1px solid #cde3e3;padding:16px 0;margin:12px 0}.cg-send a{text-decoration:none}.cg-send .cg-actions{margin:10px 0}
 @media(max-width:580px){.cg-try .cg-btn{flex:1 1 125px}.cg-try>svg{display:none}}
+.ocr-mail{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;align-items:center;font-size:13px;color:#496876;margin:0 0 14px}
+.ocr-list{margin:14px 0;border-radius:11px;background:white;padding:4px 12px}
+.ocr-row{display:grid;grid-template-columns:1.1fr 1fr .6fr 2fr;align-items:center;gap:7px;font-size:14px;padding:10px 0;border-bottom:1px solid #dfebed;overflow-wrap:anywhere}
+.ocr-row:last-child{border:none}.ocr-row.check span:last-child{color:#8b5004}.ocr-row.ok span:last-child{color:#137453}
+.cg-scan .cg-btn{margin-top:10px}.cg-scan small{display:block;line-height:1.9}
+@media(max-width:620px){.ocr-row{grid-template-columns:1fr 1fr .75fr;font-size:13px}.ocr-row span:last-child{grid-column:1/-1}}
