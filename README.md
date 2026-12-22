@@ -1,10 +1,27 @@
-# PharmaGuard AI
-Pharmacy inventory decision support | RoboCraft-oriented MVP | December 2026
+# PharmaGuard AI · V5
+
+واجهة واحدة بالعربي والإنجليزي. اختر **ابدأ التدقيق** لمراجعة التأمين أو **دخول الصيدلية** للمخزون والمشتريات. اضغط مساعدة لشرح البداية. استخدم بيانات وهمية فقط.
+
+## تجربة في دقيقتين
+
+1. افتح **CG-105**. راجع الفرق بين الموافقة وسجل الصرف. في هذا المثال الوهمي فقط، صحّح سجل الصرف من 3 إلى 2 ونسبة التحمل من 10 إلى 20 وفق الأصل، ثم أكّد المراجعة واحفظ. فرق 13.20 دينار يصبح صفرًا.
+2. اعتمد المراجعة وسجّل إجمالي ما دُفع حتى الآن، مثل 18 من 19.20. سيظهر المتبقي 1.20 دينار. استخدم طباعة أو PDF للاحتفاظ بالنتيجة. لا تغيّر مستندًا حقيقيًا لمجرد تحقيق التطابق.
+3. افتح **CG-101**. اختلاف رمز المنتفع يمنع عرض تقدير مالي. جرّب استيراد ملف عبر تنزيل نموذج CSV وإعادة رفعه. مرجع مستقل لكل بند، 200 بند كحد أقصى للملف.
+4. ارجع للرئيسية واختر دخول الصيدلية ثم القرارات المالية. جرّب تغيير الميزانية ومهلة الشراء، أو استورد نموذج ربط البرامج.
+
+## Scope and data handling
+
+ClaimGuard compares three transcribed sources per line. Local Tesseract OCR reads one printed Arabic or English image at a time. Choose the image language and check the text against the original before applying fields. Labels such as Member, Product, Strength and Quantity followed by a colon work best. Handwriting, signatures, attachment contents and insurer eligibility are not verified. The signature and attachment checks use manual declarations. Demo A/B have fictional rules. Payment entries replace the cumulative total. Claims, rules and notes stay in tab memory until reload. There is no payer submission, patient database, clinical advice or certified compliance. Review flags use deterministic rules and exact normalized text. The displayed difference is not a confirmed saving.
+
+The financial workspace uses estimates, manually provided offers and CSV field mapping. Matching is illustrative. It does not authorize stock transfers, send messages or connect to a live POS. The pharmacy server demo uses temporary storage. Never enter identifiable or confidential data. The original V1–V4 documents below describe the earlier inventory module. Competition eligibility remains unverified.
+
+For the static edition serve docs/ including reader.js. The optional OCR bundle loads on demand. The build also produces PharmaGuard_AI_V5_Offline.html one directory above the repo with the reader embedded. Run python tests/test_claims.py after installing Pillow, Playwright, Chromium and DejaVu Sans. TEST_URL overrides the default static file. See docs/LICENSES.txt for OCR, font and parser notices.
+
 
 ## Quick start (Windows)
 1. Extract this ZIP into a normal folder. Open the PharmaGuardAI folder.
 2. Install Python 3.11 or 3.12 if needed. Double-click `setup.bat` to create an isolated environment and install dependencies (internet needed once).
-3. Double-click `start.bat`. Open **http://127.0.0.1:8000** and select **Enter demo**. Keep the console open.
+3. Double-click `start.bat`. Open **http://127.0.0.1:8000** and select **Open pharmacy**. Keep the console open.
 4. Click **Run AI analysis**, leave scope Auto, budget 200 JOD, horizon 14 days and expiry window 60 days. Click **Run agents**, then **Review plan**. Inspect evidence, edit quantities if desired, approve or reject.
 5. Approve and check the distinct purchase-order receipt, the supplier-service record, and the CSV export. Recorded orders are demonstration records only, not orders sent to a real supplier.
 
@@ -59,9 +76,9 @@ See docs/COMPLIANCE.md. The previously supplied RoboCraft 2.0.0 Phase Two guide 
 ## Vercel hosted demo
 Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py. This adapter runs the analytics and supplier tools in one function with isolated temporary SQLite files. It starts in Arabic. Sessions can reset on a cold start, after instance rotation or cleanup. CSV and XLSX imports are temporary (2 MB, 500 rows). No durable storage, live LLM or real orders are enabled. See [V2](docs/V2.md). Use fictional data only. For the two-process competition workflow run start.py locally. The deployment itself requires a Vercel account with project creation rights.
 
-## Independent browser demo (V4)
+## Independent browser demo (V5)
 
-Open docs/index.html directly in a modern desktop browser, or serve docs/ as a static site (GitHub Pages). The single file includes React, CSS, example data and the portable JS planner. No application server or login account is needed. Only use synthetic files. The demo processes CSV and XLSX in the browser. Reload to erase the session. Approved orders are recorded in tab memory only. PDF printing uses the browser. WhatsApp and mail links open separate apps if selected. No external tool or LLM execution is claimed for this edition. The synthetic historical comparison is captured at build time and hidden after imports.
+Open docs/index.html directly in a modern desktop browser, or serve docs/ as a static site (GitHub Pages). The main file includes React, CSS, example data and the portable JS planner. No application server or login account is needed. Only use synthetic files. The demo processes CSV and XLSX in the browser. Reload to erase the session. Approved orders are recorded in tab memory only. PDF printing uses the browser. WhatsApp and mail links open separate apps if selected. No external tool or LLM execution is claimed for this edition. The synthetic historical comparison is captured at build time and hidden after imports.
 
 Rebuild with Python dependencies installed, npm ci --prefix frontend, npm run build --prefix frontend, npm ci --prefix portable, then python portable/build.py from the repository root. For offline regression tests run python tests/test_portable.py with Python Playwright and Chromium. Set CHROMIUM_EXECUTABLE to a custom Chromium path if necessary.
 

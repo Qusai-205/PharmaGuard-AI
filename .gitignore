@@ -6,3 +6,4 @@ data/*.sqlite*
 frontend/node_modules/
 outputs/
 portable/node_modules/
+/frontend/public/reader.js
