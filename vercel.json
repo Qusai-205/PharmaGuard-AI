@@ -1,1 +1,13 @@
-{"framework":null,"installCommand":"npm ci --prefix frontend","buildCommand":"npm run build --prefix frontend","outputDirectory":"frontend/dist","rewrites":[{"source":"/api/(.*)","destination":"/api/index"}],"functions":{"api/index.py":{"excludeFiles":"{frontend/**,outputs/**,tests/**,docs/**}"}}}
+{
+  "framework": null,
+  "installCommand": "npm ci --prefix frontend",
+  "buildCommand": "npm run build --prefix frontend",
+  "outputDirectory": "frontend/dist",
+  "rewrites": [{ "source": "/api/(.*)", "destination": "/api/index" }],
+  "functions": {
+    "api/index.py": {
+      "maxDuration": 120,
+      "excludeFiles": "{frontend/**,outputs/**,tests/**,docs/**,portable/**}"
+    }
+  }
+}

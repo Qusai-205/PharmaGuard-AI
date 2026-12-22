@@ -1,8 +1,7 @@
 """PharmaGuard AI application API; serves compiled React SPA."""
 import zipfile
-import csv, io, json, os, secrets, sqlite3, uuid, base64, hmac, hashlib, time
+import csv, io, json, os, secrets, uuid, base64, hmac, hashlib, time
 from datetime import date, datetime
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 from fastapi import FastAPI, Depends, Header, HTTPException, Response
@@ -10,7 +9,8 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import claim_mail
-from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote
+from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote, llm_status
+from . import db
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.getenv("PHARMAGUARD_DATA_DIR",ROOT/"data"));DATA.mkdir(exist_ok=True,parents=True)
@@ -20,20 +20,17 @@ PASSWORD=os.getenv("PHARMAGUARD_PASSWORD","")
 SECRET=os.getenv("PHARMAGUARD_SESSION_SECRET") or secrets.token_hex(32)
 if MODE!="demo" and (not PASSWORD or not os.getenv("PHARMAGUARD_SESSION_SECRET")):raise RuntimeError("Configure password and session secret for private deployments")
 app=FastAPI(title="PharmaGuard AI",version="0.1.0")
-@contextmanager
-def conn():
-    c=sqlite3.connect(DB,timeout=10);c.row_factory=sqlite3.Row
-    try:yield c;c.commit()
-    except Exception:c.rollback();raise
-    finally:c.close()
+def conn():return db.connect(DB)  # SQLite file, or Postgres when DATABASE_URL is set
+SCHEMA="""
+CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,created TEXT,goal TEXT,scope TEXT,status TEXT,result TEXT,receipt TEXT,decision TEXT);
+CREATE TABLE IF NOT EXISTS events(id {serial},run_id TEXT,created TEXT,agent TEXT,action TEXT,status TEXT,detail TEXT);
+CREATE TABLE IF NOT EXISTS imports(id {serial}, created TEXT, filename TEXT, rows INTEGER, products INTEGER);
+CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),budget {real},horizon INTEGER,expiry_days INTEGER,language TEXT);
+CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
+INSERT INTO settings VALUES(1,200,14,60,'en') ON CONFLICT(id) DO NOTHING;
+"""
 def initialize():
-    with conn() as c:c.executescript("""
-    CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,created TEXT,goal TEXT,scope TEXT,status TEXT,result TEXT,receipt TEXT,decision TEXT);
-    CREATE TABLE IF NOT EXISTS events(id INTEGER PRIMARY KEY AUTOINCREMENT,run_id TEXT,created TEXT,agent TEXT,action TEXT,status TEXT,detail TEXT);
-    CREATE TABLE IF NOT EXISTS imports(id INTEGER PRIMARY KEY AUTOINCREMENT, created TEXT, filename TEXT, rows INTEGER, products INTEGER);
-    CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),budget REAL,horizon INTEGER,expiry_days INTEGER,language TEXT);
-    INSERT OR IGNORE INTO settings VALUES(1,200,14,60,'en');
-    """)
+    with conn() as c:c.script(SCHEMA.format(serial="INTEGER PRIMARY KEY AUTOINCREMENT",real="REAL"),SCHEMA.format(serial="BIGSERIAL PRIMARY KEY",real="DOUBLE PRECISION"))
 initialize()
 
 def encode_session():
@@ -47,7 +44,7 @@ def auth(authorization:str=Header(default="")):
     except (ValueError,TypeError):raise HTTPException(401,"Please sign in")
 class Login(BaseModel):password:str=""
 @app.get("/api/health")
-def health():return {"mail":claim_mail.settings(),"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":bool(os.getenv("LLM_API_KEY") and os.getenv("LLM_MODEL"))}
+def health():return {"mail":claim_mail.settings(),"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":llm_status()["configured"],"llm":llm_status(),"database":db.describe()}
 @app.post("/api/login")
 def login(payload:Login):
     if PASSWORD and not hmac.compare_digest(PASSWORD,payload.password):raise HTTPException(401,"Invalid password")
@@ -96,8 +93,8 @@ def new_run(payload:RunInput):
     try:
         result=run_agents(payload.goal,payload.scope,payload.horizon,payload.expiry_days,payload.budget,lambda a,b,s,d:event(rid,a,b,s,d))
         with conn() as c:c.execute("UPDATE runs SET status=?,result=? WHERE id=?",("awaiting_approval",json.dumps(result),rid))
-    except (ToolError,ValueError,KeyError) as e:
-        event(rid,"System","Run interrupted","error",str(e))
+    except Exception as e:
+        event(rid,"System","Run interrupted","error",str(e) if isinstance(e,(ToolError,ValueError)) else f"Unexpected error ({type(e).__name__})")
         with conn() as c:c.execute("UPDATE runs SET status='failed' WHERE id=?",(rid,))
     return get_run(rid)
 class Decision(BaseModel):

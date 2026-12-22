@@ -7,3 +7,10 @@ frontend/node_modules/
 outputs/
 portable/node_modules/
 /frontend/public/reader.js
+.env.*
+!.env.example
+.vercel/
+.claude/
+*.log
+.pytest_cache/
+/DejaVuSans.ttf

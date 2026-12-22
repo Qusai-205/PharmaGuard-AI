@@ -1,11 +1,11 @@
 """Independent pharmacy inventory & supplier tool API, backed by persistent SQLite."""
-import csv, io, json, os, sqlite3, uuid, math
+import json, os, uuid, math, hmac
 from datetime import date, timedelta, datetime, timezone
 from pathlib import Path
 from typing import Literal
-from contextlib import contextmanager
 from fastapi import FastAPI, HTTPException, Header, Depends
 from pydantic import BaseModel, Field
+from . import db
 
 BASE=Path(os.environ.get("PHARMAGUARD_DATA_DIR", Path(__file__).resolve().parents[1]/"data"))
 BASE.mkdir(parents=True,exist_ok=True)
@@ -15,26 +15,22 @@ MODE=os.environ.get("PHARMAGUARD_MODE","demo")
 if MODE!="demo" and KEY=="local-demo-tool": raise RuntimeError("Configure PHARMAGUARD_TOOL_KEY")
 app=FastAPI(title="PharmaGuard External Pharmacy Tools")
 
-@contextmanager
-def connect():
-    c=sqlite3.connect(DB,timeout=10);c.row_factory=sqlite3.Row;c.execute("PRAGMA foreign_keys=ON")
-    try:
-        yield c;c.commit()
-    except Exception:
-        c.rollback();raise
-    finally:c.close()
+def connect():return db.connect(DB,foreign_keys=True)  # SQLite file, or Postgres when DATABASE_URL is set
 
 def now():return datetime.now(timezone.utc).isoformat()
 def initialize():
     with connect() as c:
-        c.executescript("""
+        tables="""
         CREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,cost REAL NOT NULL CHECK(cost>=0),minimum INTEGER NOT NULL CHECK(minimum>=0),updated TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY,sku TEXT NOT NULL REFERENCES products(sku),quantity INTEGER NOT NULL CHECK(quantity>=0),expiry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sales(sku TEXT REFERENCES products(sku),day TEXT,quantity INTEGER NOT NULL CHECK(quantity>=0),PRIMARY KEY(sku,day));
         CREATE TABLE IF NOT EXISTS suppliers(id TEXT PRIMARY KEY,name TEXT NOT NULL,lead_days INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS offers(id TEXT PRIMARY KEY,sku TEXT REFERENCES products(sku),supplier_id TEXT REFERENCES suppliers(id),price REAL NOT NULL CHECK(price>0),stock INTEGER NOT NULL,min_order INTEGER NOT NULL,bonus_every INTEGER NOT NULL,bonus_units INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS orders(id TEXT PRIMARY KEY,request_id TEXT UNIQUE,created TEXT NOT NULL,details TEXT NOT NULL,status TEXT NOT NULL);
-        """)
+        CREATE INDEX IF NOT EXISTS idx_batches_sku ON batches(sku);
+        CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
+        """
+        c.script(tables,tables.replace(" REAL "," DOUBLE PRECISION "))
         if MODE=="demo" and not c.execute("SELECT count(*) FROM products").fetchone()[0]:seed(c)
 def seed(c):
     today=date.today()
@@ -67,11 +63,10 @@ def seed(c):
 initialize()
 
 def authorize(x_tool_key:str=Header(default="")):
-    import hmac
     if not hmac.compare_digest(x_tool_key,KEY):raise HTTPException(401,"Invalid tool credential")
 
 @app.get("/health")
-def health():return {"status":"ok","mode":MODE}
+def health():return {"status":"ok","mode":MODE,"database":db.describe()}
 @app.get("/inventory",dependencies=[Depends(authorize)])
 def inventory():
     with connect() as c:
@@ -84,7 +79,7 @@ def inventory():
             x["sales"]=[dict(s) for s in c.execute("SELECT day,quantity FROM sales WHERE sku=? ORDER BY day DESC LIMIT 90",(r["sku"],))]
             x["pending"]=sum(sum(int(l["quantity"])+int(l.get("bonus",0)) for l in json.loads(o["details"])["lines"] if l["sku"]==r["sku"]) for o in c.execute("SELECT details FROM orders WHERE status='recorded'"))
             result.append(x)
-        return {"items":result,"source":"local pharmacy SQLite" if MODE=="demo" else "configured pharmacy database","as_of":now(),"demo":MODE=="demo"}
+        return {"items":result,"source":db.describe()["engine"],"as_of":now(),"demo":MODE=="demo"}
 
 @app.get("/suppliers",dependencies=[Depends(authorize)])
 def suppliers():
@@ -130,7 +125,7 @@ class OrderPayload(BaseModel):
 @app.post("/orders",dependencies=[Depends(authorize)])
 def create_order(payload:OrderPayload):
     with connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        c.lock("orders")
         prev=c.execute("SELECT * FROM orders WHERE request_id=?",(payload.request_id,)).fetchone()
         if prev:return {"id":prev["id"],"created":prev["created"],"status":prev["status"],"idempotent":True}
         validated=[]; offer_usage={};skus=set()

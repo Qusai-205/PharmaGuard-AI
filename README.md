@@ -64,10 +64,16 @@ The production frontend is included. To modify/rebuild its source: install Node.
 ## Two deployment modes
 Default **demo**: two cooperating deterministic operational agents with actual analytics and HTTP tool execution. A synthetic dataset is generated locally on first launch (12 products, 3 fictional suppliers and 84 dated sales observations per product). No API key required. The UI labels the offline planner and demo data; do not describe this as a live LLM run.
 
-**LLM-enabled**: copy .env.example to .env and fill LLM_API_KEY, LLM_MODEL, and LLM_BASE_URL compatible with your provider's chat/completions and function calling. Use LLM_STRICT=1 for judging so a provider failure is visible, not silently replaced by offline mode. Restart. The planner calls the model, then each agent independently invokes its own allowed function tools. The LLM never sends orders or performs numeric calculations. Inspect model and tool-loop events on the execution trace. No provider credentials are included; live LLM execution must be verified by the team with their own credentials. Provider compatibility and cost must be confirmed. A provider with no function calling will not satisfy the live-agent path.
+**LLM-enabled (real agents, recommended: Groq)**: copy `.env.example` to `.env` and set `LLM_API_KEY` (key from https://console.groq.com/keys), `LLM_BASE_URL=https://api.groq.com/openai/v1`, `LLM_MODEL=llama-3.3-70b-versatile`, `LLM_STRICT=0`. Any OpenAI-compatible provider with function calling works (OpenAI, OpenRouter, local Ollama). Each agent runs its own tool loop and decides what to call:
+- Inventory Agent: `read_inventory`, `search_products(risk, query)`, `get_product(sku)`, `submit_findings(summary, products[priority, note])`.
+- Procurement Agent: `get_offers(skus)` (one call for all products), `quote_offer(offer_id, quantity)`, `suggest_plan()`, `add_lines(lines[])` (batch), `remove_line(sku)`, `submit_plan(summary)`.
+
+All numbers come from the analytics/tools; every order line is validated (supplier minimum, stock incl. bonus, budget) and rejected calls go back to the model with the reason and the max affordable quantity. The agent can rank findings but cannot hide a computed risk; orders still need pharmacist approval. Typical Groq run: ~6 LLM calls. Each request has a timeout (`LLM_TIMEOUT`) and one retry on 429/5xx/timeouts; the run has an LLM time budget (`LLM_RUN_BUDGET`). With `LLM_STRICT=0`, any LLM failure falls back to the rule-based agents; `LLM_STRICT=1` shows the failure instead (use for judging). The execution trace shows the mode per agent (real LLM / rule-based / fallback), runtime, LLM calls, retries and every rejected tool call.
+
+**Database**: local SQLite by default. Set `DATABASE_URL` to a Supabase/Postgres URI (Supabase → Project Settings → Database → Transaction pooler, port 6543) to store everything in Postgres; tables are created on first start.
 
 ## Architecture and tools
-React/TypeScript/Tailwind and Recharts frontend served by FastAPI (8000). A distinct FastAPI tool service (8001) persists operational inventory/supplier/order records in its own SQLite database; the core app uses a separate SQLite DB for settings, sessions (signed token), runs, events, decisions and receipts.
+React/TypeScript/Tailwind and Recharts frontend served by FastAPI (8000). A distinct FastAPI tool service (8001) persists operational inventory/supplier/order records in its own tables (SQLite, or Postgres via DATABASE_URL); the core app uses a separate SQLite DB for settings, sessions (signed token), runs, events, decisions and receipts.
 
 - Tool 1: GET /inventory — real database query for products, expiry batches, sales, outstanding quantities and timestamps.
 - Tool 2: GET /suppliers — real query for prices, minimum orders, bonuses, lead times and current stock.
@@ -101,7 +107,11 @@ See docs/COMPLIANCE.md. The previously supplied RoboCraft 2.0.0 Phase Two guide 
 `outputs/PharmaGuard_Offline_Demo.mp4` contains a screen recording of the actual offline demo workflow (not an animated mockup). See `outputs/` for screenshots and `docs/COMPLIANCE.md` for outstanding judging criteria. Browser testing used a headless Chromium engine and validated desktop/RTL mobile navigation; a live model was not tested.
 
 ## Vercel hosted demo
-Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py. This adapter runs the analytics and supplier tools in one function with isolated temporary SQLite files. It starts in Arabic. Sessions can reset on a cold start, after instance rotation or cleanup. CSV and XLSX imports are temporary (2 MB, 500 rows). No durable storage, live LLM or real orders are enabled. See [V2](docs/V2.md). Use fictional data only. For the two-process competition workflow run start.py locally. The deployment itself requires a Vercel account with project creation rights.
+Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py, which runs the analytics and supplier tools in one function. Two modes:
+- **Without `DATABASE_URL`**: isolated temporary SQLite per visitor (sessions reset on cold start; imports limited to 2 MB / 500 rows).
+- **With `DATABASE_URL` (Supabase)**: one shared persistent workspace.
+
+Project environment variables: `DATABASE_URL`, `LLM_BASE_URL`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_STRICT=0`, `PHARMAGUARD_SESSION_SECRET`, `PHARMAGUARD_TOOL_KEY` (plus the `MAIL_*` / `SMTP_*` settings for claim e-mail). Without `LLM_API_KEY` the agents run rule-based. No real supplier orders are sent. See [V2](docs/V2.md). Use fictional data only.
 
 ## Independent browser demo (V7)
 

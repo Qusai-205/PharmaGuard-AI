@@ -1,12 +1,24 @@
-"""Temporary, per-visitor demo for Vercel. The local launcher still uses two HTTP services."""
-import os, re, tempfile, secrets, contextvars, threading
+"""Vercel entry point (one serverless function serves /api/*). The local launcher still uses two HTTP services.
+
+Two hosted modes:
+- DATABASE_URL set (Supabase/Postgres): one shared, persistent workspace.
+- No DATABASE_URL: temporary per-visitor SQLite demo in /tmp (data disappears on cold start).
+LLM agents run when LLM_MODEL and LLM_API_KEY are set (e.g. Groq); otherwise rule-based."""
+import os, re, tempfile, secrets, contextvars, threading, hashlib
 from pathlib import Path
 from fastapi.responses import JSONResponse
 from fastapi import HTTPException
+PERSISTENT=os.environ.get("DATABASE_URL","").strip().startswith(("postgres://","postgresql://"))
 os.environ["PHARMAGUARD_DATA_DIR"]=tempfile.mkdtemp(prefix="pg-demo-")
 os.environ["PHARMAGUARD_MODE"]="demo"
-os.environ["PHARMAGUARD_SESSION_SECRET"]=secrets.token_hex(32)
-os.environ["LLM_API_KEY"]=""
+os.environ.setdefault("LLM_RUN_BUDGET","90")  # stay under the function's maxDuration
+if PERSISTENT:
+    # All instances must verify the same session tokens.
+    if not os.environ.get("PHARMAGUARD_SESSION_SECRET"):
+        seed=os.environ.get("PHARMAGUARD_TOOL_KEY","local-demo-tool")+os.environ.get("VERCEL_PROJECT_ID","")
+        os.environ["PHARMAGUARD_SESSION_SECRET"]=hashlib.sha256(seed.encode()).hexdigest()
+else:
+    os.environ["PHARMAGUARD_SESSION_SECRET"]=secrets.token_hex(32)
 from backend import main, agents, tool_service as svc
 app=main.app
 root=Path(os.environ["PHARMAGUARD_DATA_DIR"])
@@ -14,8 +26,9 @@ workspace=contextvars.ContextVar("workspace",default=root)
 class LocalDB:
     def __init__(self,name):self.name=name
     def __fspath__(self):return str(workspace.get()/self.name)
-main.DB=LocalDB("app.sqlite")
-svc.DB=LocalDB("tool_data.sqlite")
+if not PERSISTENT:
+    main.DB=LocalDB("app.sqlite")
+    svc.DB=LocalDB("tool_data.sqlite")
 lock=threading.Lock()
 def start_session():
     with lock:
@@ -27,6 +40,7 @@ def start_session():
 @app.middleware("http")
 async def isolate(request,call_next):
     path=request.url.path
+    if PERSISTENT:return await call_next(request)  # shared database: normal auth, no per-visitor folders
     if path=="/api/health":return JSONResponse({**main.health(),"temporary":True})
     if path=="/api/login":
         try:response=main.login(main.Login.model_validate(await request.json()))
