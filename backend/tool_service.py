@@ -55,18 +55,23 @@ def seed(c):
       ("PG-111","Cotton Roll","First aid",0.8,10,40,250,2),
       ("PG-112","Disposable Gloves","Hygiene",3.4,10,50,700,3)]
     c.executemany("INSERT INTO suppliers VALUES(?,?,?)",[("S-01","MedSupply Demo",2),("S-02","Careline Demo",4),("S-03","Jordan Health Demo",1)])
+    history=[];inventory=[];batches=[];quotes=[]
     for i,(sku,name,cat,cost,mn,qty,days,demand) in enumerate(products):
-        c.execute("INSERT INTO products VALUES(?,?,?,?,?,?)",(sku,name,cat,cost,mn,now()))
-        c.execute("INSERT INTO batches VALUES(?,?,?,?)",(f"{sku}-A",sku,qty,(today+timedelta(days=days)).isoformat()))
+        inventory.append((sku,name,cat,cost,mn,now()))
+        batches.append((f"{sku}-A",sku,qty,(today+timedelta(days=days)).isoformat()))
         for offset in range(84):
             weekday=(today-timedelta(days=83-offset)).weekday()
             q=round(demand*[1,.9,1.15,1.1,1.45,.42,.83][weekday])
             if offset in (24,59,79) and i in (0,5,7):q+=demand*3
             if i==6:q=int(offset%20==0)
             if i==3:q=int(offset%3==0)
-            c.execute("INSERT INTO sales VALUES(?,?,?)",(sku,(today-timedelta(days=83-offset)).isoformat(),q))
+            history.append((sku,(today-timedelta(days=83-offset)).isoformat(),q))
         for j,sid in enumerate(["S-01","S-02","S-03"]):
-            c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?,?,?)",(f"{sku}-{sid}",sku,sid,round(cost*(1+[-.06,-.11,.09][j]),2),180 if j!=1 else 100,5 if j==1 else 1,10 if j==1 else 0,1 if j==1 else 0))
+            quotes.append((f"{sku}-{sid}",sku,sid,round(cost*(1+[-.06,-.11,.09][j]),2),180 if j!=1 else 100,5 if j==1 else 1,10 if j==1 else 0,1 if j==1 else 0))
+    c.executemany("INSERT INTO products VALUES(?,?,?,?,?,?)",inventory)
+    c.executemany("INSERT INTO batches VALUES(?,?,?,?)",batches)
+    c.executemany("INSERT INTO sales VALUES(?,?,?)",history)
+    c.executemany("INSERT INTO offers VALUES(?,?,?,?,?,?,?,?)",quotes)
 initialize()
 
 def authorize(x_tool_key:str=Header(default="")):

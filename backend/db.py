@@ -4,6 +4,7 @@ Both services keep separate table sets (core: runs/events/imports/settings, tool
 products/batches/sales/suppliers/offers/orders), so one Postgres database can hold both.
 SQL is written with `?` placeholders; the adapter converts them for Postgres."""
 import logging, os, re, sqlite3
+from urllib.parse import urlsplit
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -12,15 +13,22 @@ if not log.handlers:
     _h = logging.StreamHandler(); _h.setFormatter(logging.Formatter("[db] %(levelname)s %(message)s"))
     log.addHandler(_h); log.setLevel(logging.INFO)
 
-DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+DATABASE_URL = next((os.environ[k].strip().strip("\"'").strip() for k in
+                     ("DATABASE_URL","SUPABASE_DB_URL","POSTGRES_URL") if os.getenv(k,"").strip()),"")
+DATABASE_URL = DATABASE_URL.replace("postgresql+psycopg://","postgresql://",1)
+if DATABASE_URL.startswith("DATABASE_URL="):
+    DATABASE_URL=DATABASE_URL.split("=",1)[1].strip().strip("\"'")
+DB_ERROR=None
 IS_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
 
 def _host(url):
-    return re.sub(r"^.*@", "", url).split("/")[0].split("?")[0]  # never log the password
+    try:return urlsplit(url).hostname or "unknown"
+    except ValueError:return "invalid"
 
 
 if DATABASE_URL and not IS_PG:
+    DB_ERROR="invalid_url"
     log.error("DATABASE_URL is set but is not a postgres:// or postgresql:// URI; using local SQLite instead.")
 elif not IS_PG:
     if os.environ.get("VERCEL"):
@@ -29,7 +37,7 @@ elif not IS_PG:
     else:
         log.info("DATABASE_URL not set: using local SQLite files in the data folder.")
 else:
-    if "supabase." in DATABASE_URL and "sslmode=" not in DATABASE_URL:
+    if _host(DATABASE_URL).endswith((".supabase.co",".supabase.com")) and "sslmode=" not in DATABASE_URL:
         DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
     if re.search(r"@db\.[a-z0-9]+\.supabase\.co", DATABASE_URL):
         log.warning("DATABASE_URL uses Supabase's direct host (IPv6 only). Serverless hosts such as Vercel "
@@ -101,7 +109,7 @@ def _get_pool():
         # prepare_threshold=None keeps Supabase's transaction pooler (port 6543) happy.
         pool = ConnectionPool(
             DATABASE_URL, min_size=1, max_size=int(os.environ.get("DB_POOL_MAX", "5")),
-            kwargs={"prepare_threshold": None, "connect_timeout": 10},
+            kwargs={"prepare_threshold": None, "connect_timeout": 7, "application_name":"PharmaGuard"},
             check=ConnectionPool.check_connection,  # drop connections closed by Supabase while idle
             max_idle=300, timeout=15, open=True)
         try:
@@ -144,5 +152,5 @@ def connect(sqlite_path: Path, foreign_keys=False):
 
 def describe():
     if IS_PG:
-        return {"engine": "postgres", "host": _host(DATABASE_URL)}
-    return {"engine": "sqlite", "host": "local file"}
+        return {"engine":"postgres","supabase":_host(DATABASE_URL).endswith((".supabase.co",".supabase.com"))}
+    return {"engine":"sqlite","error":DB_ERROR}

@@ -43,10 +43,20 @@ def tool(path:str,method="GET",data=None):
         raise ToolError(f"Tool request {path} failed: {detail}") from e
 
 # ---------------------------------------------------------------- LLM client
+def _setting(name):
+    return os.getenv(name,"").strip().strip("\"'").strip()
+
 def llm_config():
-    base=os.getenv("LLM_BASE_URL","https://api.openai.com/v1").strip().rstrip("/")
-    model=os.getenv("LLM_MODEL","").strip();key=os.getenv("LLM_API_KEY","").strip()
-    local=(urlparse(base).hostname or "") in {"127.0.0.1","localhost","::1"}
+    key=_setting("LLM_API_KEY") or _setting("GROQ_API_KEY")
+    key=re.sub(r"^Bearer\s+","",key,flags=re.I).strip().strip("\"'")
+    base=_setting("LLM_BASE_URL").rstrip("/").removesuffix("/chat/completions")
+    groq=key.startswith("gsk_") or (not _setting("LLM_API_KEY") and bool(_setting("GROQ_API_KEY")))
+    if groq or base in ("https://api.groq.com","https://api.groq.com/openai","https://api.groq.com/v1"):
+        base="https://api.groq.com/openai/v1"
+    base=base or "https://api.openai.com/v1"
+    host=urlparse(base).hostname
+    local=host in {"127.0.0.1","localhost","::1"}
+    model=_setting("LLM_MODEL") or ((_setting("GROQ_MODEL") or "llama-3.3-70b-versatile") if host=="api.groq.com" else "")
     return {"base":base,"model":model,"key":key,"local":local,"configured":bool(model and (key or local))}
 
 def llm_status():
@@ -59,9 +69,9 @@ class RunStats:
     """Per-run diagnostics shown in the UI: mode per agent, LLM calls, retries, rejected tool calls."""
     def __init__(self,log):
         self.t0=time.monotonic();self.log=log;self.llm_calls=0;self.llm_ms=0;self.retries=0;self.rejected=[];self.modes={}
-        self.deadline=self.t0+float(os.getenv("LLM_RUN_BUDGET","150"))
+        self.failure=None;self.deadline=self.t0+float(os.getenv("LLM_RUN_BUDGET","150"))
     def as_dict(self):
-        return {"runtime_ms":round((time.monotonic()-self.t0)*1000),"llm_calls":self.llm_calls,"llm_ms":self.llm_ms,"retries":self.retries,"rejected":self.rejected,"modes":self.modes,
+        return {"provider_error":self.failure,"runtime_ms":round((time.monotonic()-self.t0)*1000),"llm_calls":self.llm_calls,"llm_ms":self.llm_ms,"retries":self.retries,"rejected":self.rejected,"modes":self.modes,
                 "llm_used":any(m=="llm" for m in self.modes.values()),"fallback":any(m=="fallback" for m in self.modes.values())}
 _stats:ContextVar=ContextVar("pharmaguard_stats",default=None)
 
@@ -69,6 +79,7 @@ RETRY_STATUS={429,500,502,503,504}
 def chat(messages,tools=None):
     """One chat/completions request: per-step timeout, total run budget, one retry on 429/5xx/timeout."""
     c=llm_config();st=_stats.get()
+    if st and st.failure:raise ToolError(st.failure)
     body={"model":c["model"],"messages":messages}
     if tools:body["tools"]=tools;body["tool_choice"]="auto"
     headers={"Authorization":"Bearer "+c["key"]} if c["key"] else {}
@@ -84,9 +95,15 @@ def chat(messages,tools=None):
             r=None;retry=type(e).__name__
         if st:st.llm_calls+=1;st.llm_ms+=round((time.monotonic()-t)*1000)
         if retry is None:
-            r.raise_for_status()
+            if r.status_code in (401,403,404):
+                problem={401:"HTTP 401: API key rejected",403:"HTTP 403: provider access denied",404:"HTTP 404: model or endpoint unavailable"}[r.status_code]
+                if st:st.failure=problem
+                raise ToolError(problem)
+            if r.is_error:raise ToolError(f"Provider HTTP {r.status_code}")
             return r.json()["choices"][0]["message"]
-        if attempt==2:raise ToolError(f"LLM request failed after retry ({retry})")
+        if attempt==2:
+            if st:st.failure=retry
+            raise ToolError(f"LLM request failed after retry ({retry})")
         try:wait=float((r.headers.get("retry-after") if r is not None else None) or 1.5)
         except ValueError:wait=1.5
         wait=max(.5,min(wait,8,left-3))
