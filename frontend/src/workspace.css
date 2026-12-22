@@ -114,3 +114,7 @@ html[dir=rtl] :is(h1,h2,h3){letter-spacing:0}
 .cg-badge{font-size:11px;padding:4px 8px}.cg-pad{padding:15px}.cg-matrix{font-size:12px;gap:5px;padding:11px 8px}.cg-grid,.cg-compare{grid-template-columns:1fr;gap:9px}.cg-steps{gap:6px}.cg-steps button{font-size:12px}.cg-steps b{display:block;margin:0}.cg-btn,.cg-plain{font-size:13px;padding:9px 11px}.cg-bottom{gap:3px}
 }
 @media print{.cg :is(.no-print,.cg-top,.cg-back,.cg-help,.cg-foot){display:none}.cg .cg-evidence{display:block}.cg .cg-matrix{padding:6px 9px}.cg-box{break-inside:avoid}.cg main{width:100%;padding:0}.cg{background:white}.cg .cg-reason{padding:4px}.cg .cg-pad{margin:6px auto;padding:9px}}
+.cg-try,.cg-part{display:flex;gap:12px;align-items:center;flex-wrap:wrap;justify-content:space-between;background:#e8f6f4;border-radius:14px;padding:16px;margin:12px 0;font-size:14px;color:#185e60}
+.cg-try>div{flex:1 1 290px}.cg-try>b,.cg-try b{font-size:16px}.cg-amount b.cg-stop,.cg-stop{font-size:13px;color:#9a3f43;line-height:1.6}
+.cg-trace{font-weight:bold;color:#167D7F}.cg-part{margin:7px 0;padding:10px 14px;gap:5px}.cg-part span{font-variant-numeric:tabular-nums}.cg-send{border-block:1px solid #cde3e3;padding:16px 0;margin:12px 0}.cg-send a{text-decoration:none}.cg-send .cg-actions{margin:10px 0}
+@media(max-width:580px){.cg-try .cg-btn{flex:1 1 125px}.cg-try>svg{display:none}}

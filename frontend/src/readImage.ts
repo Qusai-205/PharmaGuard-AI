@@ -24,3 +24,15 @@ export async function readImage(file:File,arabic:boolean,progress:(n:number)=>vo
   return String(result.data.text).trim()
  }finally{if(worker)await worker.terminate();URL.revokeObjectURL(workerPath)}
 }
+
+// The image itself is the only input to OCR. No fallback field values.
+export async function exampleScan(){
+ const c=document.createElement('canvas')
+ c.width=1080;c.height=580
+ const ctx=c.getContext('2d')!
+ ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height)
+ ctx.fillStyle='#162d3f';ctx.font='46px Arial, sans-serif'
+ ;['Member: BX123','Product: Dermal Cream','Strength: 1%','Quantity: 3','Insurer: Demo A','Price: 12','Share: 10'].forEach((text,i)=>ctx.fillText(text,48,70+i*74))
+ const blob=await new Promise<Blob>((ok,fail)=>c.toBlob(b=>b?ok(b):fail(Error())))
+ return new File([blob],'dispensing.png',{type:'image/png'})
+}

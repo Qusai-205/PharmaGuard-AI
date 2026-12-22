@@ -32,7 +32,7 @@ export function assess(row:Entry,all:Entry[],rules:Record<string,Policy>,t:Tr){
   })
   if(missing.length){flag(k,false,t('Check ','راجع ')+L[k]+' · '+missing.map(z=>L[z]).join(' / '));continue}
   const val=src.map(z=>numeric?decimal(data[z][k]):normalize(data[z][k]).replace(k==='strength'?/\s/g:/$^/g,''))
-  if(new Set(val).size!==1)flag(k,true,L[k]+t(' differs across records.',' غير متطابق بين السجلات.'))
+  if(new Set(val).size!==1)flag(k,true,t('Mismatch in ','اختلاف في ')+L[k])
  }
  if(a.decision==='denied')flag('decision',true,t('Insurer declined this line.','هذا البند مرفوض من شركة التأمين.'))
  else if(a.decision!=='approved')flag('decision',false,t('No confirmed approval.','الموافقة غير مؤكدة.'))
@@ -87,4 +87,29 @@ export function extract(txt:string,z:Source){
   else result[k]=m[2].slice(0,100)
  }
  return result
+}
+
+// Replace one input at a time. Round endpoints in fils so signed contributions reconcile.
+export function explain(data:RecordSet,t:Tr){
+ const {auth:a,sale:s}=data
+ const q=decimal(a.quantity),Q=decimal(s.quantity),p=decimal(a.price),P=decimal(s.price)
+ const h=decimal(a.share),H=decimal(s.share)
+ const cover=+(1-h/100).toFixed(5)
+ const cost=(n:number,v:number,k:number)=>mills(n*v*(100-k)/100)
+ const steps:{label:string,formula:string,amount:number}[]=[]
+ let last=a.decision==='denied'?0:cost(q,p,h)
+ function add(label:string,formula:string,end:number){
+  steps.push({label,formula,amount:(end-last)/1000});last=end
+ }
+ if(a.decision==='denied')add(t('Denied coverage','رفض التغطية'),Q+' × '+P+' × '+(+(1-H/100).toFixed(5)),cost(Q,P,H))
+ else{
+  if(Q!==q)add(t('Quantity','فرق الكمية'),(Q-q)+' × '+p+' × '+cover,cost(Q,p,h))
+  if(P!==p)add(t('Unit price','فرق سعر الوحدة'),Q+' × '+(+(P-p).toFixed(3))+' × '+cover,cost(Q,P,h))
+  if(H!==h)add(t('Patient share','فرق نسبة التحمّل'),Q+' × '+P+' × '+(+((h-H)/100).toFixed(5)),cost(Q,P,H))
+ }
+ return steps
+}
+export function blocked(issues:Issue[],t:Tr){
+ const reason=issues.find(i=>i.key==='member')||issues.find(i=>!['signed','attachment'].includes(i.key))
+ return t('Cannot calculate: ','لا يمكن الحساب: ')+(reason?.key==='member'&&reason.bad?t('beneficiary mismatch','المنتفع غير متطابق'):reason?.text||t('check values','راجع القيم'))
 }
