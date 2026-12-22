@@ -1,0 +1,2 @@
+sku,name,category,cost,minimum,batch_id,quantity,expiry,daily_sales
+PG-NEW,Example product,General,2.50,10,PG-NEW-A,5,2027-12-31,3

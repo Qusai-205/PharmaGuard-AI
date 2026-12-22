@@ -1,0 +1,25 @@
+# secrets
+.env
+.env.*
+!.env.example
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+# local databases
+data/*.sqlite*
+*.sqlite
+*.db
+# node / build
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+# deploy / tools
+.vercel/
+.claude/
+# misc
+outputs/
+*.log
+.DS_Store
+Thumbs.db
