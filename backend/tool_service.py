@@ -30,7 +30,14 @@ def initialize():
         CREATE INDEX IF NOT EXISTS idx_batches_sku ON batches(sku);
         CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
         """
-        c.script(tables,tables.replace(" REAL "," DOUBLE PRECISION "))
+        # RLS on, no policies: Supabase's public REST API (anon key) gets no access; this server's direct connection does.
+        c.script(tables,tables.replace(" REAL "," DOUBLE PRECISION ")+"""
+ALTER TABLE products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE batches ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sales ENABLE ROW LEVEL SECURITY;
+ALTER TABLE suppliers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE offers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE orders ENABLE ROW LEVEL SECURITY;""")
         if MODE=="demo" and not c.execute("SELECT count(*) FROM products").fetchone()[0]:seed(c)
 def seed(c):
     today=date.today()

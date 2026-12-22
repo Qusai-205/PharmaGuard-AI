@@ -30,7 +30,11 @@ CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 INSERT INTO settings VALUES(1,200,14,60,'en') ON CONFLICT(id) DO NOTHING;
 """
 def initialize():
-    with conn() as c:c.script(SCHEMA.format(serial="INTEGER PRIMARY KEY AUTOINCREMENT",real="REAL"),SCHEMA.format(serial="BIGSERIAL PRIMARY KEY",real="DOUBLE PRECISION"))
+    with conn() as c:c.script(SCHEMA.format(serial="INTEGER PRIMARY KEY AUTOINCREMENT",real="REAL"),SCHEMA.format(serial="BIGSERIAL PRIMARY KEY",real="DOUBLE PRECISION")+"""
+ALTER TABLE runs ENABLE ROW LEVEL SECURITY;
+ALTER TABLE events ENABLE ROW LEVEL SECURITY;
+ALTER TABLE imports ENABLE ROW LEVEL SECURITY;
+ALTER TABLE settings ENABLE ROW LEVEL SECURITY;""")
 initialize()
 
 def encode_session():

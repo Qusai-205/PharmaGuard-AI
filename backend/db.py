@@ -3,14 +3,38 @@
 Both services keep separate table sets (core: runs/events/imports/settings, tools:
 products/batches/sales/suppliers/offers/orders), so one Postgres database can hold both.
 SQL is written with `?` placeholders; the adapter converts them for Postgres."""
-import os, re, sqlite3
+import logging, os, re, sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
+log = logging.getLogger("pharmaguard.db")
+if not log.handlers:
+    _h = logging.StreamHandler(); _h.setFormatter(logging.Formatter("[db] %(levelname)s %(message)s"))
+    log.addHandler(_h); log.setLevel(logging.INFO)
+
 DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 IS_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
-if IS_PG and "supabase." in DATABASE_URL and "sslmode=" not in DATABASE_URL:
-    DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
+
+
+def _host(url):
+    return re.sub(r"^.*@", "", url).split("/")[0].split("?")[0]  # never log the password
+
+
+if DATABASE_URL and not IS_PG:
+    log.error("DATABASE_URL is set but is not a postgres:// or postgresql:// URI; using local SQLite instead.")
+elif not IS_PG:
+    if os.environ.get("VERCEL"):
+        log.warning("DATABASE_URL is not set: using temporary SQLite in /tmp. Data is lost on cold starts. "
+                    "Set DATABASE_URL to the Supabase transaction pooler URI (port 6543) for persistent storage.")
+    else:
+        log.info("DATABASE_URL not set: using local SQLite files in the data folder.")
+else:
+    if "supabase." in DATABASE_URL and "sslmode=" not in DATABASE_URL:
+        DATABASE_URL += ("&" if "?" in DATABASE_URL else "?") + "sslmode=require"
+    if re.search(r"@db\.[a-z0-9]+\.supabase\.co", DATABASE_URL):
+        log.warning("DATABASE_URL uses Supabase's direct host (IPv6 only). Serverless hosts such as Vercel "
+                    "usually cannot reach it: use the Transaction pooler URI (*.pooler.supabase.com:6543).")
+    log.info("Using Postgres at %s", _host(DATABASE_URL))
 _pool = None
 
 
@@ -75,11 +99,19 @@ def _get_pool():
     if _pool is None:
         from psycopg_pool import ConnectionPool
         # prepare_threshold=None keeps Supabase's transaction pooler (port 6543) happy.
-        _pool = ConnectionPool(
+        pool = ConnectionPool(
             DATABASE_URL, min_size=1, max_size=int(os.environ.get("DB_POOL_MAX", "5")),
             kwargs={"prepare_threshold": None, "connect_timeout": 10},
             check=ConnectionPool.check_connection,  # drop connections closed by Supabase while idle
             max_idle=300, timeout=15, open=True)
+        try:
+            pool.wait(timeout=15)
+        except Exception as e:
+            pool.close()
+            log.error("Cannot connect to Postgres at %s (%s). Check the password, the project ref in the "
+                      "user name (postgres.<ref>) and that you used the pooler URI.", _host(DATABASE_URL), type(e).__name__)
+            raise RuntimeError(f"Database unreachable at {_host(DATABASE_URL)}") from None
+        _pool = pool
     return _pool
 
 
@@ -112,6 +144,5 @@ def connect(sqlite_path: Path, foreign_keys=False):
 
 def describe():
     if IS_PG:
-        host = re.sub(r"^.*@", "", DATABASE_URL).split("/")[0].split("?")[0]
-        return {"engine": "postgres", "host": host}
+        return {"engine": "postgres", "host": _host(DATABASE_URL)}
     return {"engine": "sqlite", "host": "local file"}

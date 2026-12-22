@@ -16,7 +16,13 @@ class Approval(BaseModel):
 
 def config():
     return [os.getenv(k,"").strip() for k in
-        ("MAIL_MODE","MAIL_TO","MAIL_FROM","SMTP_HOST","SMTP_USER","SMTP_PASSWORD","MAIL_DATABASE_URL")]
+        ("MAIL_MODE","MAIL_TO","MAIL_FROM","SMTP_HOST","SMTP_USER","SMTP_PASSWORD")]+[_mail_db_url()]
+def _mail_db_url():
+    """MAIL_DATABASE_URL, or the app's DATABASE_URL (Supabase) so one variable is enough."""
+    own=os.getenv("MAIL_DATABASE_URL","").strip()
+    if own:return own
+    from . import db
+    return db.DATABASE_URL if db.IS_PG else ""
 def settings():
     mode,to,sender,host,user,password,url=config()
     valid=lambda x:re.fullmatch(r"[A-Za-z0-9_.+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}",x)
@@ -31,7 +37,7 @@ def transaction(directory):
     url=config()[-1]
     if url:
         import psycopg
-        db=psycopg.connect(url,connect_timeout=5)
+        db=psycopg.connect(url,connect_timeout=5,prepare_threshold=None)  # Supabase transaction pooler
     else:
         if os.getenv("VERCEL"):raise RuntimeError("Shared storage required")
         db=sqlite3.connect(Path(directory)/"claim-mail.sqlite", timeout=8)
@@ -43,6 +49,7 @@ def transaction(directory):
           recipient TEXT NOT NULL, status TEXT NOT NULL, channel TEXT NOT NULL)""")
         db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS claim_once ON claim_mail(ref,channel)
          WHERE status IN ('pending','accepted','unknown')""")
+        if url:db.execute("ALTER TABLE claim_mail ENABLE ROW LEVEL SECURITY")
         def query(sql,args=()):
             return db.execute(sql.replace("?","%s") if url else sql,args)
         yield query
