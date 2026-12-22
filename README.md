@@ -1,4 +1,10 @@
-# PharmaGuard AI · V6
+# PharmaGuard AI · V7
+
+## نتائج اختبار القراءة
+
+جرّب رفع الصور الأربع المولّدة من tests/test_ocr.py باللغة المناسبة. تظهر النتائج في outputs/ocr/results.json. على Chromium في بيئة الاختبار قرأ النظام ٤ من ٤ في الصورة المائلة بسبع درجات، و٤ من ٤ عند تبديل الترتيب، و٣ من ٤ في الصورة الضبابية، و١ من ٤ بالعربية. هذه عيّنة مصطنعة صغيرة ولا تقيس دقة المستندات الحقيقية. لا تستخدم صور مرضى حقيقيين.
+
+Each field shows the minimum Tesseract word score on the corresponding line. No score is assigned to missing, ambiguous, manually changed or unaligned lines. Scores are not calibrated probabilities. OCR uses automatic deskew and label-based parsing. The comparison rules are deterministic. This module has no LLM or autonomous planning. All beneficiary codes, Arabic numeric fields, inconsistencies and scores below 85 trigger review. The blur fixture misreads O as zero at 90/100. The SMTP video in docs/ is a recording of the local sandbox UI and does not indicate that the static website sends email.
 
 ## تجربة التدقيق والبريد
 
@@ -36,7 +42,7 @@ ClaimGuard compares three transcribed sources per line. Local Tesseract OCR read
 
 The financial workspace uses estimates, manually provided offers and CSV field mapping. Matching is illustrative. It does not authorize stock transfers, send messages or connect to a live POS. The pharmacy server demo uses temporary storage. Never enter identifiable or confidential data. The original V1–V4 documents below describe the earlier inventory module. Competition eligibility remains unverified.
 
-For the static edition serve docs/ including reader.js. The optional OCR bundle loads on demand. The build also produces PharmaGuard_AI_V6_Offline.html one directory above the repo with the reader embedded. Run python tests/test_claims.py after installing Pillow, Playwright, Chromium and DejaVu Sans. TEST_URL overrides the default static file. See docs/LICENSES.txt for OCR, font and parser notices.
+For the static edition serve docs/ including reader.js. The optional OCR bundle loads on demand. The build also produces PharmaGuard_AI_V7_Offline.html one directory above the repo with the reader embedded. Run python tests/test_claims.py after installing Pillow, Playwright, Chromium and DejaVu Sans. TEST_URL overrides the default static file. See docs/LICENSES.txt for OCR, font and parser notices.
 
 
 ## Quick start (Windows)
@@ -97,7 +103,7 @@ See docs/COMPLIANCE.md. The previously supplied RoboCraft 2.0.0 Phase Two guide 
 ## Vercel hosted demo
 Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py. This adapter runs the analytics and supplier tools in one function with isolated temporary SQLite files. It starts in Arabic. Sessions can reset on a cold start, after instance rotation or cleanup. CSV and XLSX imports are temporary (2 MB, 500 rows). No durable storage, live LLM or real orders are enabled. See [V2](docs/V2.md). Use fictional data only. For the two-process competition workflow run start.py locally. The deployment itself requires a Vercel account with project creation rights.
 
-## Independent browser demo (V6)
+## Independent browser demo (V7)
 
 Open docs/index.html directly in a modern desktop browser, or serve docs/ as a static site (GitHub Pages). The main file includes React, CSS, example data and the portable JS planner. No application server or login account is needed. Only use synthetic files. The demo processes CSV and XLSX in the browser. Reload to erase the session. Approved orders are recorded in tab memory only. PDF printing uses the browser. WhatsApp and mail links open separate apps if selected. No external tool or LLM execution is claimed for this edition. The synthetic historical comparison is captured at build time and hidden after imports.
 
