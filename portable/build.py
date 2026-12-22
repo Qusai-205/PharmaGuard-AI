@@ -23,3 +23,7 @@ for a,b in [('Temporary session. Changes may reset. Use fictional data only.','O
 script=engine+'\n;(function(fetch,sessionStorage,localStorage){'+js+'\n})(Offline.localFetch,{getItem(){},setItem(){},removeItem(){}},{getItem(){},setItem(){}});'
 html=html.replace('</head>','<style>'+css+'</style></head>').replace('</body>','<script>'+script.replace('</script','<\\/script')+'</script></body>')
 (root/'docs/index.html').write_text(html)
+import shutil
+reader=dist/'reader.js'
+shutil.copyfile(reader,root/'docs/reader.js')
+(root.parent/'PharmaGuard_AI_V5_Offline.html').write_text(html.replace('</body>','<script>'+reader.read_text().replace('</script','<\\/script')+'</script></body>'))
