@@ -9,6 +9,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
+from . import claim_mail
 from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -46,7 +47,7 @@ def auth(authorization:str=Header(default="")):
     except (ValueError,TypeError):raise HTTPException(401,"Please sign in")
 class Login(BaseModel):password:str=""
 @app.get("/api/health")
-def health():return {"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":bool(os.getenv("LLM_API_KEY") and os.getenv("LLM_MODEL"))}
+def health():return {"mail":claim_mail.settings(),"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":bool(os.getenv("LLM_API_KEY") and os.getenv("LLM_MODEL"))}
 @app.post("/api/login")
 def login(payload:Login):
     if PASSWORD and not hmac.compare_digest(PASSWORD,payload.password):raise HTTPException(401,"Invalid password")
@@ -204,5 +205,14 @@ class OfferInput(BaseModel):
 @app.put("/api/suppliers/offer",dependencies=[Depends(auth)])
 def save_supplier_offer(payload:OfferInput):
     return external("/suppliers/offer","PUT",payload.model_dump())
+@app.post("/api/receipts/{ref}",dependencies=[Depends(auth)])
+def send_receipt(ref:str,payload:claim_mail.Approval):
+    try:return claim_mail.dispatch(DATA,ref,payload)
+    except HTTPException:raise
+    except Exception:raise HTTPException(503,"status_unknown")
+@app.get("/api/receipts/{ref}",dependencies=[Depends(auth)])
+def receipt_history(ref:str):
+    try:return claim_mail.history(DATA,ref)
+    except Exception:raise HTTPException(503,"history_unavailable")
 dist=ROOT/"frontend"/"dist"
 if dist.exists():app.mount("/",StaticFiles(directory=dist,html=True),name="frontend")
