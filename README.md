@@ -1,4 +1,25 @@
-# PharmaGuard AI · V5
+# PharmaGuard AI · V6
+
+## تجربة التدقيق والبريد
+
+- من **ابدأ التدقيق** اختر **جرّب صورة جاهزة**. الوصفة والموافقة معبأتان للتجربة. يقرأ Tesseract صورة سجل صرف مولّدة داخل الجهاز ويعرض النص والاقتراحات. راجعها ثم استخدم القيم المقترحة وأكمل المراجعة اليدوية. ما زال التوقيع والمرفق يتطلبان تحقق الصيدلي.
+- في CG-105 نغيّر الكمية ثم السعر ثم نسبة التحمّل ونحسب فرق كل خطوة بالفلس. يوضح CG-101 سبب إيقاف الحساب. لا تعتمد أي نتيجة دون مراجعة الأصل.
+- على Windows شغّل setup.bat مرة واحدة ثم start-sandbox.bat وافتح http://127.0.0.1:8000 . اختر **CG-103** ثم **اعتماد المراجعة**، وافق على الإرسال واضغط **إرسال الإيصال**. راقب سجل البريد. لا يرسل خادم الاختبار لأي صندوق خارجي.
+- على Linux أو macOS بعد تثبيت requirements.txt شغّل الأمر التالي من مجلد المشروع.
+
+```sh
+MAIL_MODE=sandbox MAIL_TO=demo@example.test MAIL_FROM=sender@example.test SMTP_PORT=1025 python start.py
+```
+
+## Server-side delivery
+
+The mail path only accepts explicit authenticated approval of the synthetic receipts CG-103 (2.40 JOD) and corrected CG-105 (19.20 JOD). The server fixes the amounts, destination and envelope. No documents, comments or patient fields enter the message. Browser-only builds do not send. The sandbox opens a local SMTP listener on loopback, with an in-memory inbox and no relay. The mail audit survives restarts in data/claim-mail.sqlite. Approval of each send is explicit. The demo login is shared and does not verify professional identity.
+
+For real SMTP use start.py or start.bat with server environment variables or an untracked .env copied from .env.example. Set MAIL_MODE=smtp, MAIL_TO to a controlled test inbox, MAIL_FROM to a verified sender, SMTP_HOST, SMTP_PORT (implicit TLS, default 465), SMTP_USER, SMTP_PASSWORD and PHARMAGUARD_PASSWORD. Use HTTPS and a strong login. Never put secrets in VITE variables. Use MAIL_DATABASE_URL for a protected persistent PostgreSQL database, required on Vercel. Vercel does not run the loopback sandbox. Login sessions there are temporary. The PostgreSQL and real SMTP options need deployment-specific validation.
+
+Three logged attempts per rolling minute per mode across the installation. Successful, in-flight and ambiguous submissions block repeat sends per reference and mode. A connection or explicit SMTP refusal can be retried after review. An interrupted pending/unknown result requires checking the SMTP logs before any administrative reconciliation. Acceptance does not prove inbox delivery. Local and live channels have separate deduplication keys.
+
+Run python tests/test_mail.py for the isolated SMTP browser, connection failure, retry, persistence, rate and concurrency checks. Use a fresh isolated data directory for independently repeated demos.
 
 واجهة واحدة بالعربي والإنجليزي. اختر **ابدأ التدقيق** لمراجعة التأمين أو **دخول الصيدلية** للمخزون والمشتريات. اضغط مساعدة لشرح البداية. استخدم بيانات وهمية فقط.
 
@@ -15,7 +36,7 @@ ClaimGuard compares three transcribed sources per line. Local Tesseract OCR read
 
 The financial workspace uses estimates, manually provided offers and CSV field mapping. Matching is illustrative. It does not authorize stock transfers, send messages or connect to a live POS. The pharmacy server demo uses temporary storage. Never enter identifiable or confidential data. The original V1–V4 documents below describe the earlier inventory module. Competition eligibility remains unverified.
 
-For the static edition serve docs/ including reader.js. The optional OCR bundle loads on demand. The build also produces PharmaGuard_AI_V5_Offline.html one directory above the repo with the reader embedded. Run python tests/test_claims.py after installing Pillow, Playwright, Chromium and DejaVu Sans. TEST_URL overrides the default static file. See docs/LICENSES.txt for OCR, font and parser notices.
+For the static edition serve docs/ including reader.js. The optional OCR bundle loads on demand. The build also produces PharmaGuard_AI_V6_Offline.html one directory above the repo with the reader embedded. Run python tests/test_claims.py after installing Pillow, Playwright, Chromium and DejaVu Sans. TEST_URL overrides the default static file. See docs/LICENSES.txt for OCR, font and parser notices.
 
 
 ## Quick start (Windows)
@@ -76,7 +97,7 @@ See docs/COMPLIANCE.md. The previously supplied RoboCraft 2.0.0 Phase Two guide 
 ## Vercel hosted demo
 Import the repository root with the Other preset and leave build overrides off. vercel.json builds the frontend and sends API requests to api/index.py. This adapter runs the analytics and supplier tools in one function with isolated temporary SQLite files. It starts in Arabic. Sessions can reset on a cold start, after instance rotation or cleanup. CSV and XLSX imports are temporary (2 MB, 500 rows). No durable storage, live LLM or real orders are enabled. See [V2](docs/V2.md). Use fictional data only. For the two-process competition workflow run start.py locally. The deployment itself requires a Vercel account with project creation rights.
 
-## Independent browser demo (V5)
+## Independent browser demo (V6)
 
 Open docs/index.html directly in a modern desktop browser, or serve docs/ as a static site (GitHub Pages). The main file includes React, CSS, example data and the portable JS planner. No application server or login account is needed. Only use synthetic files. The demo processes CSV and XLSX in the browser. Reload to erase the session. Approved orders are recorded in tab memory only. PDF printing uses the browser. WhatsApp and mail links open separate apps if selected. No external tool or LLM execution is claimed for this edition. The synthetic historical comparison is captured at build time and hidden after imports.
 
