@@ -11,6 +11,16 @@ class Config(unittest.TestCase):
             self.assertEqual(c['key'],'example')
             self.assertEqual(c['base'],'https://api.groq.com/openai/v1')
             self.assertNotIn('example',str(agents.llm_status()))
+    def test_groq_pasted_assignment(self):
+        with patch.dict(os.environ,{'LLM_API_KEY':'GROQ_API_KEY="gsk_example"'},clear=True):
+            self.assertEqual(agents.llm_config()['key'],'gsk_example')
+    def test_runtime_url(self):
+        from backend.db import runtime_url
+        url=runtime_url("postgresql://test:[old]@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres","a@b","a"*20)
+        self.assertIn("a%40b@",url)
+        self.assertIn(":6543/postgres?sslmode=require",url)
+        with self.assertRaises(ValueError):
+            runtime_url("postgresql://test@bad.invalid/postgres","x","a"*20)
     def test_auth_failure(self):
         with patch.dict(os.environ,{'LLM_API_KEY':'example','LLM_BASE_URL':'https://api.groq.com/openai/v1/chat/completions','LLM_MODEL':'test'},clear=True),patch.object(agents.httpx,'post',return_value=agents.httpx.Response(401)) as post:
             stats=agents.RunStats(lambda *a:None)
