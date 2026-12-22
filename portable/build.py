@@ -26,4 +26,4 @@ html=html.replace('</head>','<style>'+css+'</style></head>').replace('</body>','
 import shutil
 reader=dist/'reader.js'
 shutil.copyfile(reader,root/'docs/reader.js')
-(root.parent/'PharmaGuard_AI_V6_Offline.html').write_text(html.replace('</body>','<script>'+reader.read_text().replace('</script','<\\/script')+'</script></body>'))
+(root.parent/'PharmaGuard_AI_V7_Offline.html').write_text(html.replace('</body>','<script>'+reader.read_text().replace('</script','<\\/script')+'</script></body>'))
