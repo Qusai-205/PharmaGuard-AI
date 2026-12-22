@@ -29,7 +29,9 @@ async def isolate(request,call_next):
     path=request.url.path
     if path=="/api/health":return JSONResponse({**main.health(),"temporary":True})
     if path=="/api/login":
-        response=main.login(main.Login())
+        try:response=main.login(main.Login.model_validate(await request.json()))
+        except HTTPException:return JSONResponse({"detail":"Invalid password"},401)
+        except ValueError:return JSONResponse({"detail":"Invalid login"},400)
         folder=root/("visitor-"+response["token"].split(".")[1])
         folder.mkdir()
         workspace.set(folder)
