@@ -16,7 +16,7 @@ with sync_playwright() as p:
    if width==390:click('Menu')
    click(name)
   print(width,errors,t.locator('body').inner_text()[:120],flush=True)
-  click('الدخول للتجربة')
+  click('دخول الصيدلية')
   click('تشغيل التحليل')
   click('بدء التحليل')
   click('مراجعة الخطة')

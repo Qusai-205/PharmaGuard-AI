@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as d:
             page.on("pageerror",lambda e:errors.append(str(e)))
             page.goto("http://127.0.0.1:18000/")
             page.get_by_role("button",name="English").click()
-            page.get_by_role("button",name="Enter demo").click()
+            page.get_by_role("button",name="Open pharmacy").click()
             page.get_by_role("heading",name="Pharmacy overview").wait_for()
             page.get_by_text("Inventory health",exact=True).wait_for()
             page.screenshot(path=OUT/"dashboard.png",full_page=True)
