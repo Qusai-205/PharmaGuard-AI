@@ -8,14 +8,27 @@ import os, re, tempfile, secrets, contextvars, threading, hashlib
 from pathlib import Path
 from fastapi.responses import JSONResponse
 from fastapi import HTTPException
-PERSISTENT=os.environ.get("DATABASE_URL","").strip().startswith(("postgres://","postgresql://"))
+from backend import db
+# Verify connectivity before loading modules that initialize the schema.
+# This entry point is a public demo. Never imply that failed writes reached Supabase.
+if db.IS_PG:
+    import psycopg
+    try:
+        with psycopg.connect(db.DATABASE_URL,connect_timeout=7,prepare_threshold=None) as check:
+            check.execute("SELECT 1")
+    except Exception as exc:
+        reason="authentication" if "password authentication" in str(exc).lower() else "connection"
+        db.log.error("Postgres %s failed (%s). Demo storage is temporary.",reason,type(exc).__name__)
+        db.DB_ERROR=reason
+        db.IS_PG=False
+PERSISTENT=db.IS_PG
 os.environ["PHARMAGUARD_DATA_DIR"]=tempfile.mkdtemp(prefix="pg-demo-")
 os.environ["PHARMAGUARD_MODE"]="demo"
 os.environ.setdefault("LLM_RUN_BUDGET","90")  # stay under the function's maxDuration
 if PERSISTENT:
     # All instances must verify the same session tokens.
     if not os.environ.get("PHARMAGUARD_SESSION_SECRET"):
-        seed=os.environ.get("PHARMAGUARD_TOOL_KEY","local-demo-tool")+os.environ.get("VERCEL_PROJECT_ID","")
+        seed="pharmaguard-session-v1:"+db.DATABASE_URL
         os.environ["PHARMAGUARD_SESSION_SECRET"]=hashlib.sha256(seed.encode()).hexdigest()
 else:
     os.environ["PHARMAGUARD_SESSION_SECRET"]=secrets.token_hex(32)
