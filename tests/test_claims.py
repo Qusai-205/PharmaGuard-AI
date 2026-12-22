@@ -10,7 +10,10 @@ def act(page,width,do_ocr):
  page.on('console',lambda m: print(m.text[:180]) if m.type=='error' else None)
  page.set_default_timeout(5500)
  def button(n):return page.get_by_role('button',name=n,exact=True)
- def click(n):button(n).click()
+ def click(n):
+  if n=='استخدام القيم المقترحة' and button(n).is_disabled():
+   page.get_by_label('تحققت من القيم المنبّه عليها في الصورة').check()
+  button(n).click()
  def check(name):
   page.evaluate('document.fonts.ready')
   page.screenshot(path=out/f'{name}{width}.png',full_page=True)
