@@ -18,6 +18,26 @@ DATABASE_URL = next((os.environ[k].strip().strip("\"'").strip() for k in
 DATABASE_URL = DATABASE_URL.replace("postgresql+psycopg://","postgresql://",1)
 if DATABASE_URL.startswith("DATABASE_URL="):
     DATABASE_URL=DATABASE_URL.split("=",1)[1].strip().strip("\"'")
+def runtime_url(url, secret, project):
+    """Use only a verified Supabase pooler host, never forward the separate password to an arbitrary DSN."""
+    from urllib.parse import quote
+    # Legacy URIs may contain unescaped brackets in the old password.
+    # Discard the entire credential section before parsing the host.
+    host=urlsplit("//"+url.rsplit("@",1)[-1]).hostname or ""
+    if not re.fullmatch(r"aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com",host):
+        raise ValueError("Expected a Supabase pooler host")
+    if not re.fullmatch("[a-z]{20}",project):
+        raise ValueError("Invalid Supabase project")
+    return f"postgresql://pharmaguard_runtime.{project}:{quote(secret,safe='')}@{host}:6543/postgres?sslmode=require"
+
+RUNTIME=bool(os.getenv("PHARMAGUARD_DB_PASSWORD"))
+if RUNTIME:
+    try:
+        DATABASE_URL=runtime_url(DATABASE_URL,os.environ["PHARMAGUARD_DB_PASSWORD"],os.getenv("PHARMAGUARD_PROJECT") or "mgkxgtenepoeqheatxhz")
+    except ValueError:
+        log.error("Invalid pooler host or project reference")
+        DATABASE_URL="invalid"
+        RUNTIME=False
 DB_ERROR=None
 IS_PG = DATABASE_URL.startswith(("postgres://", "postgresql://"))
 
@@ -89,6 +109,7 @@ class Conn:
             return
         # Advisory lock: both services may create tables at the same time on one database.
         self.raw.execute("SELECT pg_advisory_xact_lock(7438121)")
+        if RUNTIME: return  # schema is migrated by the owner before deployment
         for stmt in [s.strip() for s in pg_sql.split(";") if s.strip()]:
             self.raw.execute(stmt)
 
@@ -97,6 +118,9 @@ class Conn:
         if self.pg:
             if not re.fullmatch(r"[a-z_]+", table):
                 raise ValueError("bad table")
+            if RUNTIME:
+                self.raw.execute("SELECT pg_advisory_xact_lock(7438122)")
+                return
             self.raw.execute(f"LOCK TABLE {table} IN SHARE ROW EXCLUSIVE MODE")
         else:
             self.raw.execute("BEGIN IMMEDIATE")

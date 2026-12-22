@@ -44,12 +44,13 @@ def transaction(directory):
     try:
         if url:db.execute("SELECT pg_advisory_xact_lock(815421)")
         else:db.execute("BEGIN IMMEDIATE")
-        db.execute("""CREATE TABLE IF NOT EXISTS claim_mail (
-          event_id TEXT PRIMARY KEY, ref TEXT NOT NULL, stamp BIGINT NOT NULL,
-          recipient TEXT NOT NULL, status TEXT NOT NULL, channel TEXT NOT NULL)""")
-        db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS claim_once ON claim_mail(ref,channel)
-         WHERE status IN ('pending','accepted','unknown')""")
-        if url:db.execute("ALTER TABLE claim_mail ENABLE ROW LEVEL SECURITY")
+        if not (url and os.getenv("PHARMAGUARD_DB_PASSWORD") and not os.getenv("MAIL_DATABASE_URL")):
+            db.execute("""CREATE TABLE IF NOT EXISTS claim_mail (
+              event_id TEXT PRIMARY KEY, ref TEXT NOT NULL, stamp BIGINT NOT NULL,
+              recipient TEXT NOT NULL, status TEXT NOT NULL, channel TEXT NOT NULL)""")
+            db.execute("""CREATE UNIQUE INDEX IF NOT EXISTS claim_once ON claim_mail(ref,channel)
+             WHERE status IN ('pending','accepted','unknown')""")
+            if url:db.execute("ALTER TABLE claim_mail ENABLE ROW LEVEL SECURITY")
         def query(sql,args=()):
             return db.execute(sql.replace("?","%s") if url else sql,args)
         yield query

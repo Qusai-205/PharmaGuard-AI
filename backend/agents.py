@@ -48,6 +48,8 @@ def _setting(name):
 
 def llm_config():
     key=_setting("LLM_API_KEY") or _setting("GROQ_API_KEY")
+    key=re.sub(r"^(?:export\s+)?(?:GROQ_API_KEY|LLM_API_KEY|Authorization)\s*[:=]\s*","",key,flags=re.I).strip().strip("\"'")
+    key=key.strip("\ufeff\u200b\u200e\u200f ").removesuffix(r"\n")
     key=re.sub(r"^Bearer\s+","",key,flags=re.I).strip().strip("\"'")
     base=_setting("LLM_BASE_URL").rstrip("/").removesuffix("/chat/completions")
     groq=key.startswith("gsk_") or (not _setting("LLM_API_KEY") and bool(_setting("GROQ_API_KEY")))
