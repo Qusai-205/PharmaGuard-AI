@@ -1,0 +1,22 @@
+.sidebar{overflow-y:auto}
+.studio{display:grid;gap:20px;grid-template-columns:minmax(0,1fr);line-height:1.65}
+.studio-nav,.studio-stats,.mapping{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.studio-nav button{display:flex;align-items:center;justify-content:center;gap:8px;color:#29465b;background:white;border:1px solid #dce7eb;border-radius:12px;font-weight:650;padding:15px 6px;transition:background .16s}
+.studio-nav button[aria-pressed=true]{background:#167d7f;border-color:#167d7f;color:white}
+.studio-nav button:hover{box-shadow:0 4px 9px #29465b12}
+.studio h2,.studio h3{color:#183344;margin:0 0 12px}
+.studio p{color:#4e6875;font-size:14px;max-width:86ch;margin:10px 0 16px}
+.studio-stats,.mapping{grid-template-columns:repeat(3,minmax(0,1fr));margin:18px 0}
+.studio-stat{background:#f3f7f9;padding:18px;border-radius:12px;display:grid;gap:8px;color:#455e6b;font-size:14px}
+.studio-stat strong{font-size:clamp(18px,2.1vw,27px);line-height:1.35;color:#183344;font-variant-numeric:tabular-nums}
+.studio-stat:last-child{background:#e0f5ef;color:#145956}.studio-stat:last-child strong{color:#106561}
+.studio-row,.intake{display:flex;flex-wrap:wrap;gap:16px;margin:18px 0;align-items:end}
+.studio label{display:grid;gap:6px;min-width:0;max-width:100%;font-size:14px;font-weight:600}
+.studio label:has([type=radio]){display:flex;align-items:center;cursor:pointer}
+.studio input[type=radio]{width:17px;height:17px;accent-color:#167d7f}
+.studio textarea,.studio select,.studio input{max-width:100%;min-width:0}.studio textarea{width:100%;padding:14px;line-height:1.65;margin-bottom:12px}
+.studio .card{min-width:0}.studio .table-wrap{margin:12px 0 18px}
+.studio .intake{align-items:center;padding:16px;background:#f5f8fa;border-radius:12px}
+.studio .intake small{color:#29465b;font-size:14px}.studio input[type=file]{border:none;background:transparent;padding:3px;width:100%}
+@media(max-width:1070px){.studio-nav{grid-template-columns:repeat(3,minmax(0,1fr))}.studio-nav button{font-size:14px}}
+@media(max-width:650px){.studio-nav,.mapping{grid-template-columns:repeat(2,minmax(0,1fr))}.studio-nav button{padding:12px 4px;gap:5px;font-size:13px}.studio-nav button:last-child{grid-column:span 2}.studio-stats{grid-template-columns:1fr}.studio-stat{display:flex;justify-content:space-between;align-items:center;padding:14px;flex-wrap:wrap}.studio-row label{flex:1 1 135px}.studio .btn{white-space:normal}.studio .pad{padding:16px}.studio{gap:12px}}
