@@ -9,7 +9,7 @@ def series(n=70):
     return [dict(day=(date(2026,12,6)-timedelta(days=i)).isoformat(),quantity=[2,4,6,8,10,12,14][6-i%7]) for i in range(n)]
 class LocalModels(unittest.TestCase):
     def test_intents(self):
-        for q,expected in [('شو الادوية اللي ما بتنباع','stagnant'),('ايش رح يخلص','stock'),('شو قرب ينتهي','expiry'),('show expiring batches','expiry'),('which items are not selling','stagnant'),('xyz','all')]:
+        for q,expected in [('شو الادوية اللي ما بتنباع','stagnant'),('ايش رح يخلص','stock'),('ايش رح يخلص من الصيدلية؟','stock'),('أي أصناف ستنفد قريباً','stock'),('شوفلي النواقص','stock'),('شو قرب ينتهي','expiry'),('show expiring batches','expiry'),('which items are not selling','stagnant'),('xyz','all')]:
             self.assertEqual(local_ml.intent(q)[0],expected)
     def test_fit(self):
         a=series()
