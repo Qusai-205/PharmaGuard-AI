@@ -29,11 +29,21 @@ class Config(unittest.TestCase):
             self.assertFalse(agents.llm_status()["configured"])
     def test_explicit_xai(self):
         env={"XAI_API_KEY":"xai-dummy","LLM_BASE_URL":"https://api.groq.com/openai/v1","LLM_MODEL":"llama","LLM_API_KEY":"gsk_old"}
-        with patch.dict(os.environ,env,clear=True),patch.object(agents.httpx,"post",return_value=agents.httpx.Response(200,json={"choices":[{"message":{"content":"ok"}}]})) as post:
+        with patch.dict(os.environ,env,clear=True),patch.object(agents.httpx,"post",return_value=agents.httpx.Response(200,json={"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]})) as post:
             self.assertEqual(agents.chat([])["content"],"ok")
-            self.assertEqual(post.call_args.args[0],"https://api.grok.com/v1/chat/completions")
+            self.assertEqual(post.call_args.args[0],"https://api.grok.com/v1/responses")
             self.assertEqual(post.call_args.kwargs["headers"]["Authorization"],"Bearer xai-dummy")
             self.assertNotIn("dummy",str(agents.llm_status()))
+    def test_tools(self):
+        msg=agents.grok_message({"output":[{"type":"function_call","name":"read","arguments":"{}","call_id":"call1"}]})
+        req=agents.grok_request("test",[dict(role="assistant",**msg),dict(role="tool",tool_call_id="call1",content="ok")],[{"function":{"name":"read"}}])
+        self.assertFalse(req["store"])
+        self.assertEqual(req["input"][1],{"type":"function_call_output","output":"ok","call_id":"call1"})
+        self.assertEqual(req["tools"][0]["name"],"read")
+    def test_redact_error(self):
+        error=agents.provider_error(agents.httpx.Response(400,text="no credits for secretTest"))
+        self.assertIn("credits",error)
+        self.assertNotIn("secretTest",error)
     def test_runtime_url(self):
         from backend.db import runtime_url
         url=runtime_url("postgresql://test:[old]@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres","a@b","a"*20)
