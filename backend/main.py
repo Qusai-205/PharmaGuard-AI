@@ -48,7 +48,7 @@ def auth(authorization:str=Header(default="")):
     except (ValueError,TypeError):raise HTTPException(401,"Please sign in")
 class Login(BaseModel):password:str=""
 @app.get("/api/health")
-def health():return {"mail":claim_mail.settings(),"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":llm_status()["configured"],"llm":llm_status(),"database":db.describe()}
+def health():return {"generative":Path(__file__).with_name("qwen-linux").is_file() and __import__("platform").system()=="Linux" and __import__("platform").machine()=="x86_64","mail":claim_mail.settings(),"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":llm_status()["configured"],"llm":llm_status(),"database":db.describe()}
 @app.post("/api/login")
 def login(payload:Login):
     if PASSWORD and not hmac.compare_digest(PASSWORD,payload.password):raise HTTPException(401,"Invalid password")
@@ -84,6 +84,25 @@ def list_runs():
     with conn() as c:return [dict(r) for r in c.execute("SELECT id,created,goal,scope,status FROM runs ORDER BY created DESC LIMIT 100")]
 @app.get("/api/runs/{rid}",dependencies=[Depends(auth)])
 def read_run(rid:str):return get_run(rid)
+@app.post("/api/runs/{rid}/explain",dependencies=[Depends(auth)])
+def explain_run(rid:str,lang:Literal["ar","en"]="ar"):
+    from . import generative as gen
+    import time, subprocess
+    data=get_run(rid)["result"]
+    if not data or not data.get("findings"):raise HTTPException(409,"No findings")
+    risk,n,gap=gen.facts(data)
+    if not n:raise HTTPException(409,"No matching risk")
+    start=time.monotonic()
+    try:
+        text=gen.generate(risk,n,gap,lang)
+    except BlockingIOError:
+        raise HTTPException(429,"Busy")
+    except Exception as exc:
+        reason=type(exc).__name__
+        if isinstance(exc,subprocess.CalledProcessError):reason+=str(exc.returncode)
+        raise HTTPException(503,"Qwen / "+reason)
+    return {"model":gen.MODEL,"text":text,"risk":risk,"count":n,"ms":round((time.monotonic()-start)*1000)}
+
 class RunInput(BaseModel):
     goal:str=Field(min_length=3,max_length=500)
     scope:Literal["all","stock","expiry","stagnant","auto"]="auto"
