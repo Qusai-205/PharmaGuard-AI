@@ -93,7 +93,12 @@ class RunInput(BaseModel):
 @app.post("/api/runs",dependencies=[Depends(auth)])
 def new_run(payload:RunInput):
     rid="RUN-"+uuid.uuid4().hex[:10].upper()
-    with conn() as c:c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)",(rid,utc(),payload.goal,payload.scope,"running",None,None,None))
+    with conn() as c:
+        if db.IS_PG and MODE=="demo" and os.getenv("VERCEL")=="1" and llm_status()["configured"]:
+            c.execute("SELECT pg_advisory_xact_lock(7438123)")
+            count=c.execute("SELECT count(*) FROM runs WHERE created::timestamptz > now() - interval '1 hour'").fetchone()[0]
+            if count>=12:raise HTTPException(429,"Demo limit: 12 runs per hour · حدّ التجربة ١٢ تحليلاً بالساعة")
+        c.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)",(rid,utc(),payload.goal,payload.scope,"running",None,None,None))
     try:
         result=run_agents(payload.goal,payload.scope,payload.horizon,payload.expiry_days,payload.budget,lambda a,b,s,d:event(rid,a,b,s,d))
         with conn() as c:c.execute("UPDATE runs SET status=?,result=? WHERE id=?",("awaiting_approval",json.dumps(result),rid))

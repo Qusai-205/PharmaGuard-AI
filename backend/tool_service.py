@@ -82,15 +82,22 @@ def health():return {"status":"ok","mode":MODE,"database":db.describe()}
 @app.get("/inventory",dependencies=[Depends(authorize)])
 def inventory():
     with connect() as c:
-        rows=c.execute("SELECT * FROM products ORDER BY sku").fetchall()
-        result=[]
-        for r in rows:
-            x=dict(r)
-            x["lead"]=c.execute("SELECT MIN(s.lead_days) FROM suppliers s JOIN offers o ON s.id=o.supplier_id WHERE o.sku=? AND o.stock>=o.min_order",(r["sku"],)).fetchone()[0]
-            x["batches"]=[dict(b) for b in c.execute("SELECT * FROM batches WHERE sku=? ORDER BY expiry",(r["sku"],))]
-            x["sales"]=[dict(s) for s in c.execute("SELECT day,quantity FROM sales WHERE sku=? ORDER BY day DESC LIMIT 90",(r["sku"],))]
-            x["pending"]=sum(sum(int(l["quantity"])+int(l.get("bonus",0)) for l in json.loads(o["details"])["lines"] if l["sku"]==r["sku"]) for o in c.execute("SELECT details FROM orders WHERE status='recorded'"))
-            result.append(x)
+        # Four queries independent of SKU count, including the latest 90 actual observations.
+        rows=c.execute("""SELECT p.*, (SELECT MIN(s.lead_days) FROM suppliers s
+            JOIN offers o ON s.id=o.supplier_id WHERE o.sku=p.sku AND o.stock>=o.min_order) AS lead
+            FROM products p ORDER BY p.sku""")
+        products={r["sku"]:dict(dict(r),batches=[],sales=[],pending=0) for r in rows}
+        for b in c.execute("SELECT * FROM batches ORDER BY sku,expiry,id"):
+            products[b["sku"]]["batches"].append(dict(b))
+        for row in c.execute("""SELECT sku,day,quantity FROM
+            (SELECT sku,day,quantity,row_number() over(partition by sku order by day desc) rn FROM sales) ranked
+            WHERE rn<=90 ORDER BY sku,day DESC"""):
+            products[row["sku"]]["sales"].append(dict(day=row["day"],quantity=row["quantity"]))
+        for order in c.execute("SELECT details FROM orders WHERE status='recorded'"):
+            for line in json.loads(order["details"])["lines"]:
+                if line["sku"] in products:
+                    products[line["sku"]]["pending"]+=int(line["quantity"])+int(line.get("bonus",0))
+        result=list(products.values())
         return {"items":result,"source":db.describe()["engine"],"as_of":now(),"demo":MODE=="demo"}
 
 @app.get("/suppliers",dependencies=[Depends(authorize)])
