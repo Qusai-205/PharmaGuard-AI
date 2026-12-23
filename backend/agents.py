@@ -47,23 +47,40 @@ def _setting(name):
     return os.getenv(name,"").strip().strip("\"'").strip()
 
 def llm_config():
-    key=_setting("LLM_API_KEY") or _setting("GROQ_API_KEY")
-    key=re.sub(r"^(?:export\s+)?(?:GROQ_API_KEY|LLM_API_KEY|Authorization)\s*[:=]\s*","",key,flags=re.I).strip().strip("\"'")
+    xai=_setting("XAI_API_KEY")
+    key=xai or _setting("LLM_API_KEY") or _setting("GROQ_API_KEY")
+    key=re.sub(r"^(?:export\s+)?(?:XAI_API_KEY|GROQ_API_KEY|LLM_API_KEY|Authorization)\s*[:=]\s*","",key,flags=re.I).strip().strip("\"'")
     key=key.strip("\ufeff\u200b\u200e\u200f ").removesuffix(r"\n")
     key=re.sub(r"^Bearer\s+","",key,flags=re.I).strip().strip("\"'")
     base=_setting("LLM_BASE_URL").rstrip("/").removesuffix("/chat/completions")
+    # Legacy Vercel installations may have a Grok key paired with Groq defaults.
+    if not xai and _setting("LLM_API_KEY") and key.startswith(("grok_", "xai-")):
+        xai=key
     groq=key.startswith("gsk_") or (not _setting("LLM_API_KEY") and bool(_setting("GROQ_API_KEY")))
-    if groq or base in ("https://api.groq.com","https://api.groq.com/openai","https://api.groq.com/v1"):
+    if xai:
+        base="https://api.grok.com/v1"
+    elif groq or base in ("https://api.groq.com","https://api.groq.com/openai","https://api.groq.com/v1"):
         base="https://api.groq.com/openai/v1"
     base=base or "https://api.openai.com/v1"
     host=urlparse(base).hostname
     local=host in {"127.0.0.1","localhost","::1"}
     model=_setting("LLM_MODEL") or ((_setting("GROQ_MODEL") or "llama-3.3-70b-versatile") if host=="api.groq.com" else "")
-    return {"base":base,"model":model,"key":key,"local":local,"configured":bool(model and (key or local))}
+    if xai:
+        model=_setting("XAI_MODEL") or "grok-4.7"
+    error=None
+    if key.startswith(("grok_","xai-")) and any(ch.isspace() for ch in key):
+        error="Provider mismatch: expected one Grok API key"
+    elif key.startswith(("grok_","xai-")) and base not in {"https://api.grok.com/v1","https://api.x.ai/v1"}:
+        error="Provider mismatch: use a Grok inference key with XAI_API_KEY, not Groq"
+    elif key.startswith("gsk_") and xai:
+        error="Provider mismatch: Groq key given to Grok"
+    if error:
+        key=""
+    return {"error":error,"base":base,"model":model,"key":key,"local":local,"configured":bool(not error and model and (key or local))}
 
 def llm_status():
     c=llm_config()
-    return {"configured":c["configured"],"model":c["model"] or None,"provider":urlparse(c["base"]).hostname,"strict":os.getenv("LLM_STRICT","0")=="1"}
+    return {"error":c["error"],"configured":c["configured"],"model":c["model"] or None,"provider":urlparse(c["base"]).hostname,"strict":os.getenv("LLM_STRICT","0")=="1"}
 
 def strict():return os.getenv("LLM_STRICT","0")=="1"
 
@@ -81,6 +98,7 @@ RETRY_STATUS={429,500,502,503,504}
 def chat(messages,tools=None):
     """One chat/completions request: per-step timeout, total run budget, one retry on 429/5xx/timeout."""
     c=llm_config();st=_stats.get()
+    if c["error"]:raise ToolError(c["error"])
     if st and st.failure:raise ToolError(st.failure)
     body={"model":c["model"],"messages":messages}
     if tools:body["tools"]=tools;body["tool_choice"]="auto"
@@ -326,6 +344,11 @@ def run_agents(goal,scope,horizon,expiry_days,budget,log):
     finally:_stats.reset(token)
 
 def _run(goal,scope,horizon,expiry_days,budget,log,call,st):
+    problem=llm_config()["error"]
+    if problem:
+        st.failure=problem
+        log("Planner","Provider configuration","error",problem)
+        if strict():raise ToolError(problem)
     plan=plan_goal(goal,scope);log("Planner","Goal decomposition","success",f"{plan['engine']}: "+", ".join(plan["steps"]))
     focus=plan["focus"];use_llm=llm_config()["configured"];state={}
     st.modes["planner"]="llm" if plan["llm"] else ("fallback" if use_llm else "rules")
