@@ -44,6 +44,17 @@ class Config(unittest.TestCase):
         error=agents.provider_error(agents.httpx.Response(400,text="no credits for secretTest"))
         self.assertIn("credits",error)
         self.assertNotIn("secretTest",error)
+    def test_gateway(self):
+        with patch.dict(os.environ,{"VERCEL":"1","PHARMAGUARD_PROVIDER":"gateway","LLM_API_KEY":"grok_dummy","LLM_BASE_URL":"https://wrong.invalid"},clear=True):
+            self.assertFalse(agents.llm_status()["configured"])
+            token=agents._oidc.set("test-identity")
+            try:
+                with patch.object(agents.httpx,"post",return_value=agents.httpx.Response(200,json={"choices":[{"message":{"content":"ok"}}]})) as post:
+                    agents.chat([])
+                    self.assertEqual(post.call_args.args[0],"https://ai-gateway.vercel.sh/v1/chat/completions")
+                    self.assertEqual(post.call_args.kwargs["headers"]["Authorization"],"Bearer test-identity")
+                    self.assertNotIn("test-identity",str(agents.llm_status()))
+            finally:agents._oidc.reset(token)
     def test_runtime_url(self):
         from backend.db import runtime_url
         url=runtime_url("postgresql://test:[old]@aws-0-ap-northeast-2.pooler.supabase.com:5432/postgres","a@b","a"*20)
