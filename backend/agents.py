@@ -95,6 +95,51 @@ class RunStats:
 _stats:ContextVar=ContextVar("pharmaguard_stats",default=None)
 
 RETRY_STATUS={429,500,502,503,504}
+def grok_request(model,messages,tools):
+    items=[]
+    for m in messages:
+        if m['role']=='tool':
+            items.append(dict(type='function_call_output',call_id=m['tool_call_id'],output=m['content']))
+        elif m.get('tool_calls'):
+            for call in m['tool_calls']:
+                fn=call['function']
+                items.append(dict(type='function_call',call_id=call['id'],name=fn['name'],arguments=fn['arguments']))
+        else:
+            items.append(dict(role=m['role'],content=m['content']))
+    body=dict(model=model,input=items,store=False)
+    if tools:
+        body['tools']=[dict(type='function',**t['function']) for t in tools]
+        body['tool_choice']='auto'
+    return body
+
+def grok_message(response):
+    if response.get('status') not in ('completed',None):
+        raise ToolError("Grok response incomplete")
+    text=[];calls=[]
+    for item in response.get("output",[]):
+        if item.get("type")=="message":
+            text.extend(p["text"] for p in item.get("content",[]) if p.get("type")=="output_text")
+        elif item.get("type")=="function_call":
+            calls.append({"type":"function","id":item["call_id"],"function":{"name":item["name"],"arguments":item["arguments"]}})
+    if not calls and not text:raise ToolError("Empty Grok response")
+    return dict(content="".join(text),tool_calls=calls)
+
+def provider_error(r):
+    # Never log provider bodies, which can echo headers, key fragments or user data.
+    detail=r.text[:4096].lower()
+    reason={401:'API key rejected',402:'billing required',403:'provider access denied',404:'model or endpoint unavailable'}.get(r.status_code,'request refused')
+    for terms,label in [
+        (('credits','credit balance','billing','spending limit','payment','insufficient funds','purchase','prepaid'),'billing or credits required'),
+        (('permission','scope','not authorized','does not have access','not allowed'),'permission required'),
+        (('api key','api_key','token','authentication','authorization header','credential'),'check inference credentials'),
+        (('model',),'check model access'),
+        (('tools','function_call'),'tool schema rejected'),
+        (('invalid argument','invalid request','parse','unsupported'),'unsupported request format')]:
+        if any(t in detail for t in terms):
+            reason=label
+            break
+    return f"HTTP {r.status_code}: {reason}"
+
 def chat(messages,tools=None):
     """One chat/completions request: per-step timeout, total run budget, one retry on 429/5xx/timeout."""
     c=llm_config();st=_stats.get()
@@ -102,6 +147,8 @@ def chat(messages,tools=None):
     if st and st.failure:raise ToolError(st.failure)
     body={"model":c["model"],"messages":messages}
     if tools:body["tools"]=tools;body["tool_choice"]="auto"
+    grok=c["base"] in {"https://api.grok.com/v1","https://api.x.ai/v1"}
+    if grok:body=grok_request(c["model"],messages,tools)
     headers={"Authorization":"Bearer "+c["key"]} if c["key"] else {}
     step=float(os.getenv("LLM_TIMEOUT","60"))
     for attempt in (1,2):
@@ -109,17 +156,17 @@ def chat(messages,tools=None):
         if left<3:raise ToolError("LLM time budget exhausted")
         t=time.monotonic();retry=None
         try:
-            r=httpx.post(c["base"]+"/chat/completions",headers=headers,json=body,timeout=httpx.Timeout(min(step,left),connect=10),trust_env=not c["local"])
+            r=httpx.post(c["base"]+("/responses" if grok else "/chat/completions"),headers=headers,json=body,timeout=httpx.Timeout(min(step,left),connect=10),trust_env=not c["local"])
             if r.status_code in RETRY_STATUS:retry=f"HTTP {r.status_code}"
         except (httpx.TimeoutException,httpx.TransportError) as e:
             r=None;retry=type(e).__name__
         if st:st.llm_calls+=1;st.llm_ms+=round((time.monotonic()-t)*1000)
         if retry is None:
-            if r.status_code in (401,403,404):
-                problem={401:"HTTP 401: API key rejected",403:"HTTP 403: provider access denied",404:"HTTP 404: model or endpoint unavailable"}[r.status_code]
+            if r.is_error:
+                problem=provider_error(r)
                 if st:st.failure=problem
                 raise ToolError(problem)
-            if r.is_error:raise ToolError(f"Provider HTTP {r.status_code}")
+            if grok:return grok_message(r.json())
             return r.json()["choices"][0]["message"]
         if attempt==2:
             if st:st.failure=retry
