@@ -6,15 +6,16 @@ from functools import lru_cache
 
 # Character-level TF-IDF nearest neighbours on bilingual intent examples.
 EXAMPLES={
- "stock": "شو لازم اطلب اليوم|شو قرب يخلص|ايش ناقص بالصيدلية|نفاد الكميات|المواد اللي رح تخلص|ناقصني بضاعة|جهز طلبية للمورد|خطة شراء|مخاطر نقص المخزون|كم علبة اشتري|طلبات التوريد|اعادة تعبئة|بدي اشتري ادوية|مواد على وشك النفاد|شو رح ينقص الاسبوع الجاي|what should I order|stock shortage|stockouts|running out of stock|replenish inventory|buy supplies|restock|purchase plan|low stock|reorder supplies",
- "expiry":"راجع مخاطر الصلاحية|متى بتنتهي صلاحيتها|شو رح ينتهي|قرب ينتهي تاريخه|منتهي الصلاحية|مواد بتنتهي قريب|التشغيلات المنتهية|خسائر انتهاء الصلاحية|ما سينتهي هذا الشهر|ايش قرب يخرب|تاريخ الانتهاء|خلصت صلاحيته|قربت تخلص صلاحيته|expiry risks|review near expiry products|expiring soon|expired batches|shelf life|expiration dates|about to expire|short dated items",
- "stagnant":"ما بتنباع|شو ما بتحرك|ايش مش ماشي|ما عليه طلب|بضاعة راكدة|المخزون الراكد|بطء الحركة|اصناف بطيئة البيع|ادوية مبيعاتها ضعيفة|مواد نايمة على الرف|اقل الاصناف مبيعا|بضاعة ما انباعت|ايش مكدس|slow moving items|unsold products|stagnant inventory|dead stock|no sales|not selling|least popular|inventory turnover",
+ "stock": "توقع النواقص|كميات ستنفد قريبا|ادوية تنفد خلال الاسبوع|ايش قربت تخلص|الى متى يكفيني المخزون|طلب نواقص|نفاذ الكمية|شو لازم اطلب اليوم|شو قرب يخلص|ايش ناقص بالصيدلية|نفاد الكميات|المواد اللي رح تخلص|ناقصني بضاعة|جهز طلبية للمورد|خطة شراء|مخاطر نقص المخزون|كم علبة اشتري|طلبات التوريد|اعادة تعبئة|بدي اشتري ادوية|مواد على وشك النفاد|شو رح ينقص الاسبوع الجاي|what should I order|stock shortage|stockouts|running out of stock|replenish inventory|buy supplies|restock|purchase plan|low stock|reorder supplies",
+ "expiry":"راجع مخاطر الصلاحية|متى بتنتهي صلاحيتها|شو رح ينتهي|قرب ينتهي تاريخه|منتهي الصلاحية|مواد بتنتهي قريب|التشغيلات المنتهية|خسائر انتهاء الصلاحية|ما سينتهي هذا الشهر|ايش قرب يخرب|تاريخ الانتهاء|تشغيلات منتهية|مدة الصلاحية المتبقية|توشك على الانتهاء|قرب تاريخها|خلصت صلاحيته|قربت تخلص صلاحيته|expiry risks|review near expiry products|expiring soon|expired batches|shelf life|expiration dates|about to expire|short dated items",
+ "stagnant":"ما بتتحرك|مش عم تنباع|ما بتنباع|شو ما بتحرك|ايش مش ماشي|ما عليه طلب|بضاعة راكدة|المخزون الراكد|بطء الحركة|اصناف بطيئة البيع|ادوية مبيعاتها ضعيفة|مواد نايمة على الرف|اقل الاصناف مبيعا|بضاعة ما انباعت|ايش مكدس|slow moving items|unsold products|stagnant inventory|dead stock|no sales|not selling|least popular|inventory turnover",
  "all":"راجع جميع مخاطر المخزون وجهز خطة شراء|مراجعة شاملة|شوفلي كل المشاكل|اعطيني ملخص|فحص كامل|كل المخاطر|تقرير عن الصيدلية|حلل وضع الصيدلية|راجع الكل|نظرة عامة|review all inventory risks and prepare a purchase plan|full review|check everything|all risks|overview|complete report|summary"
 }
 def features(s):
     s=''.join(c for c in unicodedata.normalize('NFKD',s.lower()) if not unicodedata.combining(c))
+    stop=set("اي ايش شو شوفلي من في عندي الصيدلية بالصيدلية للصيدلية ادوية الادوية اصناف الاصناف اللي the in of my pharmacy items products".split())
     w=re.findall(r'\w+',s)
-    return Counter(t[i:i+n] for word in w for t in [' '+word+' '] for n in (3,4,5) for i in range(len(t)-n+1))
+    return Counter(t[i:i+n] for word in w if word not in stop for t in [' '+word+' '] for n in (3,4,5) for i in range(len(t)-n+1))
 
 def vector(x,idf):
     v={k:math.sqrt(n)*idf[k] for k,n in x.items() if k in idf}
