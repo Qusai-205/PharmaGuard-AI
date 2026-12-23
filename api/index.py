@@ -3,7 +3,7 @@
 Two hosted modes:
 - DATABASE_URL set (Supabase/Postgres): one shared, persistent workspace.
 - No DATABASE_URL: temporary per-visitor SQLite demo in /tmp (data disappears on cold start).
-LLM agents run when LLM_MODEL and LLM_API_KEY are set (e.g. Groq); otherwise rule-based."""
+Vercel deployments use request-scoped AI Gateway credentials by default."""
 import os, re, tempfile, secrets, contextvars, threading, hashlib
 from pathlib import Path
 from fastapi.responses import JSONResponse
@@ -53,6 +53,8 @@ def start_session():
 @app.middleware("http")
 async def isolate(request,call_next):
     path=request.url.path
+    if os.getenv("VERCEL")=="1":
+        agents._oidc.set(request.headers.get("x-vercel-oidc-token",""))
     if PERSISTENT:return await call_next(request)  # shared database: normal auth, no per-visitor folders
     if path=="/api/health":return JSONResponse({**main.health(),"temporary":True})
     if path=="/api/login":
