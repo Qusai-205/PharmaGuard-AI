@@ -129,3 +129,8 @@ html[dir=rtl] :is(h1,h2,h3){letter-spacing:0}
 .cg-brand > span { background:#e8f8f0 !important; border:1px solid #bfe6d1 !important; border-radius:12px !important; width:42px !important; height:42px !important; display:grid !important; place-items:center !important; position:relative !important; overflow:hidden !important; color:#18a957 !important; }
 .cg-brand > span svg { display:none !important; }
 .cg-brand > span::after { content:"+"; font:900 30px/1 Arial,sans-serif; color:#18a957; }
+
+/* Robot mark: use a friendly robot face, never a check or medical cross. */
+.cg-brand > span { background:#e8f8f0 !important; }
+.cg-brand > span::before { content:""; position:absolute; top:5px; left:50%; width:2px; height:7px; background:#0c3459; transform:translateX(-50%); box-shadow:0 -3px 0 1px #18a957; }
+.cg-brand > span::after { content:"" !important; position:absolute; width:23px; height:18px; border-radius:6px; background:radial-gradient(circle at 6px 9px,#76df36 0 2px,transparent 2.5px),radial-gradient(circle at 17px 9px,#76df36 0 2px,transparent 2.5px),#0c3459; }
