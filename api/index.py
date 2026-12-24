@@ -80,11 +80,13 @@ async def isolate(request,call_next):
     return await call_next(request)
 def local_call(path,method="GET",data=None):
     try:
+        if path=="/inventory/sync":return svc.sync_inventory(svc.SyncPayload(**data))
+        if path=="/inventory/sync/status":return svc.sync_status()
         if path=="/inventory/import":return svc.import_inventory(svc.ImportPayload(**data))
         if path=="/inventory":return svc.inventory()
         if path=="/suppliers":return svc.suppliers()
         if path=="/orders":return svc.create_order(svc.OrderPayload(**data)) if method=="POST" else svc.list_orders()
         if path=="/suppliers/offer":return svc.save_offer(svc.OfferInput(**data))
         raise agents.ToolError("Unavailable in hosted demo")
-    except HTTPException as e:raise agents.ToolError(str(e.detail)) from e
+    except HTTPException as e:raise agents.ToolError(str(e.detail),e.status_code) from e
 main.tool=agents.tool=local_call
