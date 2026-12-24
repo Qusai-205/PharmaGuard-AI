@@ -124,3 +124,8 @@ html[dir=rtl] :is(h1,h2,h3){letter-spacing:0}
 .ocr-row:last-child{border:none}.ocr-row.check span:last-child{color:#8b5004}.ocr-row.ok span:last-child{color:#137453}
 .cg-scan .cg-btn{margin-top:10px}.cg-scan small{display:block;line-height:1.9}
 @media(max-width:620px){.ocr-row{grid-template-columns:1fr 1fr .75fr;font-size:13px}.ocr-row span:last-child{grid-column:1/-1}}
+
+/* Remove the old check icon from the public brand header. */
+.cg-brand > span { background:#e8f8f0 !important; border:1px solid #bfe6d1 !important; border-radius:12px !important; width:42px !important; height:42px !important; display:grid !important; place-items:center !important; position:relative !important; overflow:hidden !important; color:#18a957 !important; }
+.cg-brand > span svg { display:none !important; }
+.cg-brand > span::after { content:"+"; font:900 30px/1 Arial,sans-serif; color:#18a957; }
