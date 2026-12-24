@@ -17,7 +17,9 @@ TOOL_KEY=os.environ.get("PHARMAGUARD_TOOL_KEY","local-demo-tool")
 MODES={"all","stock","expiry","stagnant"}
 def utc():return datetime.now(timezone.utc).isoformat()
 
-class ToolError(Exception):pass
+class ToolError(Exception):
+    def __init__(self,message,status=None):
+        super().__init__(message);self.status=status
 
 _inprocess=None
 def _tool_client():
@@ -41,7 +43,7 @@ def tool(path:str,method="GET",data=None):
         if isinstance(e,httpx.HTTPStatusError) and e.response.status_code in (400,404,409,422):
             try:detail=str(e.response.json().get("detail",detail))[:350]
             except Exception:pass
-        raise ToolError(f"Tool request {path} failed: {detail}") from e
+        raise ToolError(f"Tool request {path} failed: {detail}",getattr(getattr(e,"response",None),"status_code",None)) from e
 
 # ---------------------------------------------------------------- LLM client
 def _setting(name):

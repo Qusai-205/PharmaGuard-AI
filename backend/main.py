@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import claim_mail
 from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote, llm_status
-from . import db
+from . import db, proactive
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.getenv("PHARMAGUARD_DATA_DIR",ROOT/"data"));DATA.mkdir(exist_ok=True,parents=True)
@@ -30,7 +30,9 @@ CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 INSERT INTO settings VALUES(1,200,14,60,'en') ON CONFLICT(id) DO NOTHING;
 """
 def initialize():
-    with conn() as c:c.script(SCHEMA.format(serial="INTEGER PRIMARY KEY AUTOINCREMENT",real="REAL"),SCHEMA.format(serial="BIGSERIAL PRIMARY KEY",real="DOUBLE PRECISION")+"""
+    with conn() as c:c.script(SCHEMA.format(serial="INTEGER PRIMARY KEY AUTOINCREMENT",real="REAL")+proactive.SCHEMA,SCHEMA.format(serial="BIGSERIAL PRIMARY KEY",real="DOUBLE PRECISION")+proactive.SCHEMA+"""
+ALTER TABLE automation_state ENABLE ROW LEVEL SECURITY;
+ALTER TABLE connector_keys ENABLE ROW LEVEL SECURITY;
 ALTER TABLE runs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE events ENABLE ROW LEVEL SECURITY;
 ALTER TABLE imports ENABLE ROW LEVEL SECURITY;
@@ -55,7 +57,7 @@ def login(payload:Login):
     return {"token":encode_session(),"mode":MODE}
 def external(path,method="GET",data=None):
     try:return tool(path,method,data)
-    except ToolError as e:raise HTTPException(502,str(e)) from e
+    except ToolError as e:raise HTTPException(e.status if e.status in (400,409,422) else 502,str(e)) from e
 
 def settings_data():
     with conn() as c:return dict(c.execute("SELECT budget,horizon,expiry_days,language FROM settings WHERE id=1").fetchone())
@@ -133,6 +135,13 @@ class Decision(BaseModel):
 def decide(rid:str,payload:Decision):
     r=get_run(rid)
     if r["status"]!="awaiting_approval":raise HTTPException(409,"Run is not awaiting approval")
+    if payload.action=="approve" and r["goal"]=="Automatic inventory review":
+        with conn() as c:
+            auto=dict(c.execute("SELECT run_id,signature FROM automation_state WHERE id=1").fetchone())
+        from zoneinfo import ZoneInfo
+        day=datetime.now(ZoneInfo("Asia/Amman")).date().isoformat()
+        if auto["run_id"]!=rid or auto["signature"]!=proactive.fingerprint(external("/inventory"),external("/suppliers"),settings_data(),day):
+            raise HTTPException(409,"Inventory changed; wait for the next automatic review")
     result=r["result"]; lines=[]
     if payload.action=="approve":
         quantities=payload.quantities or {}
@@ -239,5 +248,36 @@ def send_receipt(ref:str,payload:claim_mail.Approval):
 def receipt_history(ref:str):
     try:return claim_mail.history(DATA,ref)
     except Exception:raise HTTPException(503,"history_unavailable")
+@app.get("/api/automation",dependencies=[Depends(auth)])
+def automation_status():return proactive.status(__import__(__name__,fromlist=[""]))
+
+@app.post("/api/automation/tick")
+def automation_tick(authorization:str=Header(default="")):
+    proactive.authorize(conn,"cron",authorization)
+    return proactive.tick(__import__(__name__,fromlist=[""]))
+
+class SyncInput(BaseModel):
+    sync_id:str=Field(pattern=r"^[a-zA-Z0-9_-]{8,80}$")
+    captured_at:datetime
+    rows:list[dict]=Field(min_length=1,max_length=500)
+
+@app.post("/api/integrations/pos/sync")
+def pos_sync(payload:SyncInput,authorization:str=Header(default="")):
+    proactive.authorize(conn,"pos",authorization)
+    from datetime import timezone
+    from zoneinfo import ZoneInfo
+    if payload.captured_at.tzinfo is None:raise HTTPException(422,"Timezone required")
+    stamp=payload.captured_at.astimezone(timezone.utc)
+    now=datetime.now(timezone.utc)
+    if abs((stamp-now).total_seconds())>900 or stamp.astimezone(ZoneInfo("Asia/Amman")).date()!=now.astimezone(ZoneInfo("Asia/Amman")).date():
+        raise HTTPException(422,"Only current snapshots (within 15 minutes) accepted")
+    allowed=set("sku name category cost minimum batch_id quantity expiry daily_sales".split())
+    if any(set(row)-allowed for row in payload.rows):raise HTTPException(422,"Unknown field; inventory only")
+    out=external("/inventory/sync","POST",{"rows":payload.rows,"sync_id":payload.sync_id,"captured_at":stamp.isoformat()})
+    return out
+
+@app.get("/api/integrations/pos/status",dependencies=[Depends(auth)])
+def pos_status():return external("/inventory/sync/status")
+
 dist=ROOT/"frontend"/"dist"
 if dist.exists():app.mount("/",StaticFiles(directory=dist,html=True),name="frontend")

@@ -32,6 +32,8 @@ def now():return datetime.now(timezone.utc).isoformat()
 def initialize():
     with connect() as c:
         tables="""
+        CREATE TABLE IF NOT EXISTS pos_sync_state(id INTEGER PRIMARY KEY, sync_id TEXT, captured_at TEXT, received TEXT, rows INTEGER, digest TEXT);
+        INSERT INTO pos_sync_state VALUES(1,NULL,NULL,NULL,0,NULL) ON CONFLICT(id) DO NOTHING;
         CREATE TABLE IF NOT EXISTS products(sku TEXT PRIMARY KEY,name TEXT NOT NULL,category TEXT NOT NULL,cost REAL NOT NULL CHECK(cost>=0),minimum INTEGER NOT NULL CHECK(minimum>=0),updated TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS batches(id TEXT PRIMARY KEY,sku TEXT NOT NULL REFERENCES products(sku),quantity INTEGER NOT NULL CHECK(quantity>=0),expiry TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS sales(sku TEXT REFERENCES products(sku),day TEXT,quantity INTEGER NOT NULL CHECK(quantity>=0),PRIMARY KEY(sku,day));
@@ -44,6 +46,7 @@ def initialize():
         # RLS on, no policies: Supabase's public REST API (anon key) gets no access; this server's direct connection does.
         c.script(tables+"""CREATE TABLE IF NOT EXISTS daily_stock(sku TEXT REFERENCES products(sku) ON DELETE CASCADE,
             day TEXT,available INTEGER NOT NULL,min_available INTEGER NOT NULL,PRIMARY KEY(sku,day));""",tables.replace(" REAL "," DOUBLE PRECISION ")+"""
+ALTER TABLE pos_sync_state ENABLE ROW LEVEL SECURITY;
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sales ENABLE ROW LEVEL SECURITY;
@@ -132,9 +135,26 @@ class ImportPayload(BaseModel):
     rows:list[dict]=Field(min_length=1,max_length=10000)
 @app.post("/inventory/import",dependencies=[Depends(authorize)])
 def import_inventory(payload:ImportPayload):
+    return write_inventory(payload.rows)
+
+class SyncPayload(ImportPayload):
+    sync_id:str
+    captured_at:str
+
+@app.post("/inventory/sync",dependencies=[Depends(authorize)])
+def sync_inventory(payload:SyncPayload):
+    return write_inventory(payload.rows,payload.sync_id,payload.captured_at)
+
+@app.get("/inventory/sync/status",dependencies=[Depends(authorize)])
+def sync_status():
+    with connect() as c:
+        r=c.execute("SELECT captured_at,received,rows FROM pos_sync_state WHERE id=1").fetchone()
+        return dict(r)
+
+def write_inventory(rows,sync_id=None,captured_at=None):
     # Every row is one batch; duplicate row IDs are rejected, valid imports are atomic.
     cleaned=[];seen=set();product_metadata={}
-    for i,r in enumerate(payload.rows,2):
+    for i,r in enumerate(rows,2):
         try:
             if any(r.get(k) in (None,"") for k in ("sku","name","batch_id","expiry","quantity","cost","minimum")):raise ValueError("Missing field")
             if any(str(v).lstrip().startswith(("=","+","-","@")) for v in r.values()):raise ValueError("Invalid value")
@@ -147,6 +167,15 @@ def import_inventory(payload:ImportPayload):
             product_metadata[sku]=(name,category,cost,minimum,sales); seen.add(batch);cleaned.append((sku,name,category,cost,minimum,batch,qty,exp,sales,"daily_sales" in r and r.get("daily_sales") not in (None,"")))
         except (ValueError,TypeError,KeyError,OverflowError) as e: raise HTTPException(422,f"Row {i}: {e}") from e
     with connect() as c:
+        if sync_id:
+            import hashlib
+            digest=hashlib.sha256(json.dumps(rows,sort_keys=True).encode()).hexdigest()
+            c.lock("pos_sync_state")
+            state=c.execute("SELECT * FROM pos_sync_state WHERE id=1").fetchone()
+            if state["sync_id"]==sync_id:
+                if state["digest"]!=digest:raise HTTPException(409,"Conflicting sync ID")
+                return {"rows":state["rows"],"duplicate":True}
+            if state["captured_at"] and captured_at<=state["captured_at"]:raise HTTPException(409,"Stale snapshot")
         for sku,name,category,cost,minimum,batch,qty,exp,sales,has_sales in cleaned:
             existing=c.execute("SELECT sku FROM batches WHERE id=?",(batch,)).fetchone()
             if existing and existing["sku"]!=sku:raise HTTPException(409,f"Batch {batch} belongs to another SKU")
@@ -155,6 +184,8 @@ def import_inventory(payload:ImportPayload):
             # Only use explicitly supplied daily_sales as a dated observation, not fabricated history.
             if has_sales:c.execute("INSERT INTO sales VALUES(?,?,?) ON CONFLICT(sku,day) DO UPDATE SET quantity=excluded.quantity",(sku,local_day(),sales))
         snapshot(c)
+        if sync_id:
+            c.execute("UPDATE pos_sync_state SET sync_id=?,captured_at=?,received=?,rows=?,digest=? WHERE id=1",(sync_id,captured_at,now(),len(cleaned),digest))
     return {"rows":len(cleaned),"products":len(product_metadata),"updated":now()}
 
 class OrderPayload(BaseModel):
