@@ -278,7 +278,7 @@ def plan_goal(goal,scope):
 
 # ---------------------------------------------------------------- analytics
 def forecast(sales):
-    values=[int(x["quantity"]) for x in sales]
+    values=[int(x["quantity"]) for x in local_ml.usable(sales)]
     if not values:return 0.0,"insufficient",0
     recent=values[:7];baseline=values[:30]
     pred=(sum(recent)/len(recent))*.65+(sum(baseline)/len(baseline))*.35
@@ -288,7 +288,9 @@ def inventory_analysis(snapshot,horizon,expiry_days):
     results=[]
     for p in snapshot["items"]:
         daily,confidence,observations=forecast(p["sales"])
-        fitted=local_ml.fit(p["sales"],horizon)
+        valid=local_ml.usable(p["sales"])
+        outages=set(p.get("stockout_dates",[]))|{x["day"] for x in p["sales"] if x.get("in_stock") is False}
+        fitted=local_ml.fit(p["sales"],horizon,outages)
         if fitted:
             daily=fitted["daily"]
             fitted.pop("values")
@@ -318,12 +320,12 @@ def inventory_analysis(snapshot,horizon,expiry_days):
         target=math.ceil(daily*max(horizon,lead or 0))+safety
         need=max(0,target-usable-pending)
         stock_risk=need>0 and (usable+pending <= (reorder if reorder is not None else target) or days is not None and days<=horizon)
-        stagnant=available>0 and (sum(x["quantity"] for x in p["sales"][:30])<=1 and observations>=14)
+        stagnant=available>0 and (sum(x["quantity"] for x in valid[:30])<=1 and observations>=14)
         risks=[]
         if stock_risk:risks.append("stock")
         if expiring or expired:risks.append("expiry")
         if stagnant:risks.append("stagnant")
-        results.append({"forecast_ml":fitted,"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
+        results.append({"stockout_dates":sorted(outages,reverse=True),"unknown_days":sum(x.get("in_stock") is None for x in valid),"forecast_ml":fitted,"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
     return results
 
 def quote(o,q):
@@ -617,6 +619,7 @@ def backtest(items):
         data=p["sales"]
         if len(data)<44 or any((date.fromisoformat(data[i]["day"])-date.fromisoformat(data[i+1]["day"])).days!=1 for i in range(43)):continue
         train=data[14:];actual=list(reversed(data[:14]))
+        if len(local_ml.usable(actual))!=14 or not local_ml.usable(train):continue
         fitted=local_ml.fit(train,14)
         for m,series in zip(metrics,[[sum(d["quantity"] for d in train[:7])/7]*14,fitted["values"] if fitted else [forecast(train)[0]]*14]):
             stock=math.ceil((fitted["daily"] if fitted and m is metrics[1] else series[0])*14)+p["minimum"]

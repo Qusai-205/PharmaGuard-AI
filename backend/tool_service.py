@@ -17,6 +17,17 @@ app=FastAPI(title="PharmaGuard External Pharmacy Tools")
 
 def connect():return db.connect(DB,foreign_keys=True)  # SQLite file, or Postgres when DATABASE_URL is set
 
+from zoneinfo import ZoneInfo
+def local_day():return datetime.now(ZoneInfo("Asia/Amman")).date().isoformat()
+def snapshot(c):
+    if c.pg:return  # Supabase captures committed batch changes and runs at local midnight.
+    today=local_day()
+    c.execute("""INSERT INTO daily_stock(sku,day,available,min_available)
+        SELECT p.sku,?,coalesce(sum(b.quantity),0),coalesce(sum(b.quantity),0)
+        FROM products p LEFT JOIN batches b ON b.sku=p.sku AND b.expiry>=?
+        GROUP BY p.sku ON CONFLICT(sku,day) DO UPDATE SET
+        available=excluded.available,min_available=min(daily_stock.min_available,excluded.available)""",(today,today))
+
 def now():return datetime.now(timezone.utc).isoformat()
 def initialize():
     with connect() as c:
@@ -31,7 +42,8 @@ def initialize():
         CREATE INDEX IF NOT EXISTS idx_orders_status ON orders(status);
         """
         # RLS on, no policies: Supabase's public REST API (anon key) gets no access; this server's direct connection does.
-        c.script(tables,tables.replace(" REAL "," DOUBLE PRECISION ")+"""
+        c.script(tables+"""CREATE TABLE IF NOT EXISTS daily_stock(sku TEXT REFERENCES products(sku) ON DELETE CASCADE,
+            day TEXT,available INTEGER NOT NULL,min_available INTEGER NOT NULL,PRIMARY KEY(sku,day));""",tables.replace(" REAL "," DOUBLE PRECISION ")+"""
 ALTER TABLE products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE batches ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sales ENABLE ROW LEVEL SECURITY;
@@ -39,6 +51,7 @@ ALTER TABLE suppliers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE offers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;""")
         if MODE=="demo" and not c.execute("SELECT count(*) FROM products").fetchone()[0]:seed(c)
+        snapshot(c)
 def seed(c):
     today=date.today()
     products=[
@@ -82,17 +95,22 @@ def health():return {"status":"ok","mode":MODE,"database":db.describe()}
 @app.get("/inventory",dependencies=[Depends(authorize)])
 def inventory():
     with connect() as c:
-        # Four queries independent of SKU count, including the latest 90 actual observations.
+        snapshot(c)
         rows=c.execute("""SELECT p.*, (SELECT MIN(s.lead_days) FROM suppliers s
             JOIN offers o ON s.id=o.supplier_id WHERE o.sku=p.sku AND o.stock>=o.min_order) AS lead
             FROM products p ORDER BY p.sku""")
-        products={r["sku"]:dict(dict(r),batches=[],sales=[],pending=0) for r in rows}
+        products={r["sku"]:dict(dict(r),batches=[],sales=[],stockout_dates=[],pending=0) for r in rows}
         for b in c.execute("SELECT * FROM batches ORDER BY sku,expiry,id"):
             products[b["sku"]]["batches"].append(dict(b))
-        for row in c.execute("""SELECT sku,day,quantity FROM
-            (SELECT sku,day,quantity,row_number() over(partition by sku order by day desc) rn FROM sales) ranked
-            WHERE rn<=90 ORDER BY sku,day DESC"""):
-            products[row["sku"]]["sales"].append(dict(day=row["day"],quantity=row["quantity"]))
+        for row in c.execute("""SELECT sku,day,quantity,min_available FROM
+            (SELECT s.sku,s.day,s.quantity,d.min_available,row_number() over(partition by s.sku order by s.day desc) rn
+             FROM sales s LEFT JOIN daily_stock d ON d.sku=s.sku AND d.day=s.day) ranked
+            WHERE rn<=365 ORDER BY sku,day DESC"""):
+            products[row["sku"]]["sales"].append(dict(day=row["day"],quantity=row["quantity"],
+                in_stock=None if row["min_available"] is None else row["min_available"]>0))
+        for row in c.execute("SELECT sku,day FROM daily_stock WHERE min_available=0 AND day>=? ORDER BY day DESC",
+                             ((date.fromisoformat(local_day())-timedelta(days=364)).isoformat(),)):
+            products[row["sku"]]["stockout_dates"].append(row["day"])
         for order in c.execute("SELECT details FROM orders WHERE status='recorded'"):
             for line in json.loads(order["details"])["lines"]:
                 if line["sku"] in products:
@@ -135,7 +153,8 @@ def import_inventory(payload:ImportPayload):
             c.execute("INSERT INTO products VALUES(?,?,?,?,?,?) ON CONFLICT(sku) DO UPDATE SET name=excluded.name,category=excluded.category,cost=excluded.cost,minimum=excluded.minimum,updated=excluded.updated",(sku,name,category,cost,minimum,now()))
             c.execute("INSERT INTO batches VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET quantity=excluded.quantity,expiry=excluded.expiry",(batch,sku,qty,exp))
             # Only use explicitly supplied daily_sales as a dated observation, not fabricated history.
-            if has_sales:c.execute("INSERT INTO sales VALUES(?,?,?) ON CONFLICT(sku,day) DO UPDATE SET quantity=excluded.quantity",(sku,date.today().isoformat(),sales))
+            if has_sales:c.execute("INSERT INTO sales VALUES(?,?,?) ON CONFLICT(sku,day) DO UPDATE SET quantity=excluded.quantity",(sku,local_day(),sales))
+        snapshot(c)
     return {"rows":len(cleaned),"products":len(product_metadata),"updated":now()}
 
 class OrderPayload(BaseModel):

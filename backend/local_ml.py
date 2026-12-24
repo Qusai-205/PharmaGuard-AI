@@ -38,23 +38,33 @@ def intent(text):
     # Similarity is not a calibrated probability. Abstain on ambiguous requests.
     return (label if score>=.32 and score-second>=.07 else 'all'),round(score,3)
 
-def fit(sales,horizon):
+def usable(sales):
+    # Legacy observations with no availability evidence retain their original meaning.
+    return [r for r in sales if r.get("in_stock") is not False]
+
+def fit(sales,horizon,outages=()):
     """Regularized day-of-week regression with a recency-weighted intercept.
     Each weekday coefficient shrinks towards the pooled mean (ridge penalty 1).
     Input is reverse chronological. Never manufacture observations for gaps.
     """
     if len(sales)<28:return None
-    rows=sales[:84]
+    rows=usable(sales)[:84]
+    if len(rows)<28:return None
     try:
-        last=date.fromisoformat(rows[0]['day'])
-        if any(date.fromisoformat(r['day'])!=last-timedelta(days=i) for i,r in enumerate(rows)):return None
+        excluded={date.fromisoformat(d) for d in outages}
+        excluded.update(date.fromisoformat(r["day"]) for r in sales if r.get("in_stock") is False)
+        dates=[date.fromisoformat(r["day"]) for r in rows]
+        last=max(excluded|{dates[0]})
+        ages=[(last-d).days for d in dates]
+        if ages[-1]>=365 or ages!=sorted(set(ages)):return None
+        if any(last-timedelta(days=i) not in excluded and i not in ages for i in range(ages[-1])):return None
     except (ValueError,TypeError,KeyError):return None
     y=[float(r['quantity']) for r in rows]
     if sum(q>0 for q in y)<4:return None
     # Robust training: bound isolated spikes only in the fitted series.
     cap=max(1,sorted(y)[math.floor(.95*(len(y)-1))]*1.5)
     n=[0.]*7;total=[0.]*7
-    for i,q in enumerate(y):
+    for i,q in zip(ages,y):
         w=.5**(i/35);day=(last.weekday()-i)%7
         n[day]+=w;total[day]+=w*min(q,cap)
     bias=sum(s/(a+1) for s,a in zip(total,n))/sum(a/(a+1) for a in n)
