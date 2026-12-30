@@ -110,7 +110,7 @@ CREATE TABLE IF NOT EXISTS settings (                 -- single row, id = 1
 
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
 
-INSERT INTO settings VALUES (1, 200, 14, 60, 'en') ON CONFLICT (id) DO NOTHING;
+INSERT INTO settings VALUES (1, 200, 14, 90, 'en') ON CONFLICT (id) DO NOTHING;
 
 -- ============ Claim e-mail delivery log ============
 
@@ -146,7 +146,7 @@ COMMIT;
 -- ============ Verify (run separately after the script) ============
 -- SELECT table_name, (SELECT relrowsecurity FROM pg_class WHERE relname = table_name) AS rls
 --   FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name;
--- SELECT * FROM settings;                      -- 1 row: 200 | 14 | 60 | en
+-- SELECT * FROM settings;                      -- 1 row: 200 | 14 | 90 | en
 -- After the app's first start (demo mode seeds sample data):
 -- SELECT count(*) FROM products;               -- 12
 -- After an agent run in the app:
