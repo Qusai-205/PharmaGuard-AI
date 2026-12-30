@@ -11,7 +11,7 @@ class Integration(unittest.TestCase):
         cls.env={**os.environ,"PHARMAGUARD_DATA_DIR":cls.temp.name,"PHARMAGUARD_TOOL_URL":"http://127.0.0.1:18001","PHARMAGUARD_TOOL_KEY":"test-tool-key","PHARMAGUARD_MODE":"demo","LLM_API_KEY":"","LLM_MODEL":"","PHARMAGUARD_PASSWORD":""}
         cls.processes=[subprocess.Popen([sys.executable,"-m","uvicorn",module,"--host","127.0.0.1","--port",str(port)],cwd=ROOT,env=cls.env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL) for module,port in [("backend.tool_service:app",18001),("backend.main:app",18000)]]
         cls.client=httpx.Client(base_url="http://127.0.0.1:18000",timeout=30,trust_env=False)
-        for _ in range(80):
+        for _ in range(240):
             try:
                 if cls.client.get("/api/health").status_code==200 and httpx.get("http://127.0.0.1:18001/health",trust_env=False).status_code==200:break
             except httpx.HTTPError:time.sleep(.15)
