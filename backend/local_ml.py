@@ -71,3 +71,64 @@ def fit(sales,horizon,outages=()):
     means=[(s+bias)/(a+1) for s,a in zip(total,n)]
     values=[round(means[(last.weekday()+i+1)%7],3) for i in range(max(7,horizon))]
     return dict(method="weekday_ridge",rows=len(rows),as_of=last.isoformat(),daily=round(sum(values[:horizon])/horizon,2),week=values[:7],values=values)
+
+def seasonal_fit(sales, horizon, outages=()):
+    """Gate a 52-week seasonal adjustment against the existing weekday model.
+    Only known in-stock sales from this SKU and pharmacy count as seasonal evidence.
+    No medical inference, geography multipliers or external patient data.
+    """
+    blocked=set(outages)
+    records=[r for r in sales if r['day'] not in blocked or r.get('in_stock') is False]
+    model=fit(records,horizon,blocked)
+    if not model or len(records)<100:
+        return model
+    end=date.fromisoformat(model['as_of'])
+    observed={date.fromisoformat(r['day']):r['quantity'] for r in records
+              if r.get('in_stock') is True and r['day'] not in blocked}
+    if not observed or (end-min(observed)).days<390:
+        return model
+
+    def mean(start,days,minimum):
+        values=[observed[start+timedelta(days=i)] for i in range(days)
+                if start+timedelta(days=i) in observed]
+        return sum(values)/len(values) if len(values)>=minimum else None
+
+    def multiplier(start):
+        ratios=[]
+        for year in (1,2):
+            prior=start-timedelta(weeks=52*year)
+            week=mean(prior,7,5)
+            baseline=mean(prior-timedelta(days=28),28,21)
+            if week is not None and baseline and baseline>=0.25:
+                ratios.append(week/baseline)
+        if not ratios:return None
+        # Partial pooling and conservative bounds limit one-off promotions.
+        return min(1.45,max(.7,(1+sum(ratios))/(1+len(ratios))))
+
+    # Rolling origin: compare against the exact previous model on unseen weeks.
+    base=adjusted=0.
+    count=wins=weeks=0
+    for lag in range(8,0,-1):
+        start=end+timedelta(days=1-7*lag)
+        factor=multiplier(start)
+        if factor is None:continue
+        cut=start.isoformat()
+        trial=fit([r for r in records if r['day']<cut],7,[d for d in blocked if d<cut])
+        if not trial or trial['as_of']!=(start-timedelta(days=1)).isoformat():continue
+        pairs=[(v,observed[d]) for i,v in enumerate(trial['week'])
+               if (d:=start+timedelta(days=i)) in observed]
+        if len(pairs)<5:continue
+        a=sum(abs(v-y) for v,y in pairs)
+        b=sum(abs(v*factor-y) for v,y in pairs)
+        base+=a; adjusted+=b; wins+=int(b<a); weeks+=1; count+=len(pairs)
+    if weeks<4:return model
+    passed=base>0 and adjusted<=.95*base and wins>weeks/2
+    factors=[multiplier(end+timedelta(days=1+7*i)) if passed else None
+             for i in range((len(model['values'])+6)//7)]
+    model['seasonal']={'test_days':count,'base_mae':round(base/count,3),
+                       'adjusted_mae':round(adjusted/count,3),'passed':passed,
+                       'factors':[round(f,4) if f is not None else None for f in factors]}
+    if passed and any(f is not None for f in factors):
+        values=[round(v*(factors[i//7] or 1),3) for i,v in enumerate(model['values'])]
+        model.update(week=values[:7],values=values,daily=round(sum(values[:horizon])/horizon,2))
+    return model

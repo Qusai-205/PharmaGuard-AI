@@ -34,7 +34,7 @@ function Upload({t,example,read,title}:{t:T;example:string;read:(data:ReturnType
   catch{set(t('File rejected. Check the sample format. Previous data unchanged.','رُفض الملف. راجع صيغة النموذج. البيانات السابقة لم تتغيّر.'))}
  }
  return <div className="intake"><label>{title} · CSV<input aria-label={title} type="file" accept=".csv" onChange={e=>{const f=e.target.files?.[0];if(f)change(f);e.target.value=''}}/></label>
- <button className="btn secondary" onClick={()=>download(example,'example-'+example.split(',')[0]+'.csv')}><Download size={16}/>{t('Download example','تنزيل مثال')}</button><small role="status">{status}</small></div>
+ <button className="btn secondary" onClick={()=>download(example.split('\n')[0],'template-'+example.split(',')[0]+'.csv')}><Download size={16}/>{t('Download template','تنزيل قالب')}</button><small role="status">{status}</small></div>
 }
 function Num({label,value,on,max,min=0}:{label:string;value:number;on:(v:number)=>void;max:number;min?:number}){
  return <label>{label}<input type="number" min={min} max={max} value={value} onChange={e=>on(Math.min(max,Math.max(min,Math.floor(Number(e.target.value)))))}/></label>

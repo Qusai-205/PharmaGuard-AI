@@ -82,6 +82,7 @@ def local_call(path,method="GET",data=None):
     try:
         if path=="/inventory/sync":return svc.sync_inventory(svc.SyncPayload(**data))
         if path=="/inventory/sync/status":return svc.sync_status()
+        if path=="/inventory/history":return svc.add_sales(svc.ImportPayload(**data))
         if path=="/inventory/import":return svc.import_inventory(svc.ImportPayload(**data))
         if path=="/inventory":return svc.inventory()
         if path=="/suppliers":return svc.suppliers()

@@ -1,0 +1,63 @@
+:root{--primary:#007c78;--muted:#51667e;--border:#dce6ef;--ink:#102743;--teal:#007c78;--navy:#102743;--mint:#69e6c3}
+html body,html[dir=rtl] body{font-family:Tajawal,PGArabic,sans-serif;background:#f3f7fa;color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
+.zin,.cg,.app-shell{min-height:0;background:#f3f7fa}
+.zin .cg{min-height:0;background:none}
+.zin .z-top{position:relative}
+.zin .z-actions{display:flex;align-items:center;gap:5px}
+.zin .workspace-nav button{display:flex;align-items:center;justify-content:center}
+.zin .workspace-nav .nav-tile{display:grid;place-items:center}
+.zin .hero-actions button{display:inline-flex;align-items:center;gap:8px}
+.zin .launch{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin:28px 0}
+.launch button{position:relative;text-align:start;padding:24px;background:#fff;box-shadow:var(--shadow);border-radius:20px;border:1px solid var(--line);transition:transform .18s}
+.launch button:hover,.launch button:focus-visible{border-color:var(--teal);transform:translateY(-3px);box-shadow:var(--shadow-up)}
+.launch button svg:first-child{color:#00736a;background:#ddfaf1;width:46px;height:46px;padding:10px;border-radius:14px}
+.launch button:nth-child(2) svg:first-child{color:#274e98;background:#eaf1ff}
+.launch button:nth-child(3) svg:first-child{color:#7043aa;background:#f3ebff}
+.launch svg:last-child{position:absolute;inset-inline-end:20px;top:32px;color:var(--teal)}
+.launch strong{display:block;font-size:21px;margin-top:12px}.launch span{color:#41546c}
+.app-shell .main{width:100%;margin:0}.app-shell .content{max-width:1220px;padding-top:16px}
+.subnav,.subnav nav,.subnav button,.expiry-strip summary{display:flex;align-items:center;gap:6px}
+.subnav{max-width:1180px;margin:14px auto 0;padding:0 12px;justify-content:space-between}
+.subnav nav{flex-wrap:wrap}.subnav button{white-space:nowrap;font-size:14px;font-weight:700;border-radius:11px;color:#23435d;padding:10px}
+.subnav button:hover{background:#def9f0}.subnav .chosen,.subnav .chosen:hover{background:#102743;color:white}
+.expiry-strip,.model-info{max-width:1156px;margin:12px auto 0;border-radius:16px;padding:12px 18px;border:1px solid #f3ce8a;background:#fff5df;color:#754204;font-size:15px}
+.expiry-strip summary{cursor:pointer;gap:10px;flex-wrap:wrap}.expiry-strip summary svg:last-child{margin-inline-start:auto}.expiry-strip[open] summary svg:last-child{transform:rotate(180deg)}
+.expiry-strip p{border-top:1px solid #f1dbb4;padding-top:6px;margin-top:6px;overflow-wrap:anywhere}
+.model-info{background:#e2f9f2;border-color:#afe2d0;color:#10514b;margin:0}.model-info small{color:#27504a;font-size:14px}
+.zin .workspace-view{padding-inline:0}.cg main{padding-top:18px}
+.cg,.cg .cg-box,.card{--teal:#007c78;--line:#dbe6ec;color:#102743}
+.cg .cg-box,.card{border-radius:20px;box-shadow:0 5px 18px #10274309}
+.cg .cg-btn:not(.light),.btn.primary{background:#007c78;color:#fff;border-radius:12px}
+.cg .cg-btn:hover,.btn.primary:hover{filter:brightness(.93)}
+.cg .cg-try,.welcome-panel{background:#102743;color:#fff;border-radius:20px}
+.cg .cg-try :is(b,div,svg),.welcome-panel :is(h1,h2,h3,p){color:white}
+.cg .cg-try button,.cg .cg-try button svg{background:#69e6c3!important;color:#102743!important}
+@media(max-width:1190px){.expiry-strip{margin-inline:12px}}
+@media(max-width:680px){
+ body{padding-bottom:84px}.zin .workspace-nav{grid-template-columns:repeat(3,minmax(0,1fr));z-index:45}
+ .zin .z-top{padding:7px 10px;gap:2px}.zin .z-brand{gap:4px}.zin .z-actions button{font-size:13px;padding:4px;gap:4px}
+ .zin .launch{grid-template-columns:1fr;gap:10px;margin:16px 0}.launch button{padding:14px 15px;padding-inline-start:68px;padding-inline-end:34px}
+ .launch button svg:first-child{position:absolute;inset-inline-start:12px;top:17px}.launch button svg:last-child{inset-inline-end:9px;width:18px}
+ .launch strong{margin:0;font-size:18px}.launch span{font-size:14px;line-height:1.5;display:block}
+ .subnav nav{overflow-x:auto;flex-wrap:nowrap;scrollbar-width:thin}.subnav button{padding:8px;font-size:13px}
+ .expiry-strip{font-size:13px;padding:10px}.expiry-strip summary{gap:5px}
+ .zin .workspace-view{padding-top:14px}.zin .z-actions{gap:1px}
+}
+@media print{.z-top,.expiry-strip,.subnav{display:none!important}body{padding:0}}
+.week-view{display:grid;gap:16px;min-width:0}
+.week-head,.week-form,.drug{display:flex;flex-wrap:wrap;align-items:center;gap:10px;justify-content:space-between}
+.week-form{margin-block:12px;justify-content:start}
+.week-form input,.week-form select,.public-data input{min-width:0;max-width:100%;background:white;border:1px solid #bdd0dc;border-radius:12px;padding:9px 14px}
+.week-form input[type=search]{flex:1}.week-form label input{width:70px}
+.week-form button,.week-head button,.week-view .place{border-radius:12px;padding:10px 17px;display:inline-flex;align-items:center;gap:7px;background:#007c78;color:white;font-weight:bold}
+.week-view .place{margin:4px;background:#e1f6f4;color:#124859}
+.week-view h2 svg,.week-view summary svg{display:inline;vertical-align:middle}
+.week-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;min-width:0}
+.week-grid article{display:grid;gap:7px;align-content:start;min-width:0;overflow-wrap:anywhere}
+.week-grid strong{font:700 36px Tajawal;color:#12655e;text-align:inherit}
+.week-grid article:first-child,.week-grid article:first-child strong,.week-grid article:first-child a{background:#102743;color:white}
+.week-view summary,.public-data summary{cursor:pointer;font-weight:700}
+.week-view a,.drug,.public-data a{color:#006562;text-decoration:underline;text-underline-offset:4px}
+.drug{padding:9px 0;border-bottom:1px solid #dce6ef}
+.week-view .old{color:#994300}.week-view p,.public-data p{margin:7px 0}.week-view .model-info{width:100%;max-width:none}
+@media(max-width:680px){.zin .workspace-nav{grid-template-columns:repeat(4,minmax(0,1fr))}.zin .workspace-nav button{font-size:11px}.week-grid{grid-template-columns:1fr}.week-head h1{font-size:24px}.week-form input{width:100%}.week-form input[type=search]{min-width:130px}.week-view>*{min-width:0}.week-view{grid-template-columns:100%}.week-view .place{display:block;width:100%;margin:5px 0}.week-form select{width:100%}}
