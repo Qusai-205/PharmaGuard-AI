@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from datetime import date, datetime, timezone
 from urllib.parse import urlparse
 import httpx
-from . import local_ml
+from . import local_ml, weekly
 
 TOOL_URL=os.environ.get("PHARMAGUARD_TOOL_URL","http://127.0.0.1:8001").rstrip("/")
 TOOL_KEY=os.environ.get("PHARMAGUARD_TOOL_KEY","local-demo-tool")
@@ -288,14 +288,18 @@ def forecast(sales):
 
 def inventory_analysis(snapshot,horizon,expiry_days):
     results=[]
+    loc=weekly.area.get() or weekly.location('')
+    signals=weekly.read(loc)[1] if loc and any(len(p['sales'])>=84 for p in snapshot['items']) else None
     for p in snapshot["items"]:
         daily,confidence,observations=forecast(p["sales"])
         valid=local_ml.usable(p["sales"])
         outages=set(p.get("stockout_dates",[]))|{x["day"] for x in p["sales"] if x.get("in_stock") is False}
-        fitted=local_ml.fit(p["sales"],horizon,outages)
+        fitted=local_ml.seasonal_fit(p["sales"],max(84,horizon),outages)
+        fitted=weekly.adjust(fitted,p["sales"],horizon,signals)
+        projection=[]
         if fitted:
-            daily=fitted["daily"]
-            fitted.pop("values")
+            projection=fitted.pop("values")
+            daily=fitted["daily"]=round(sum(projection[:horizon])/horizon,2)
         available=0;expiring=0;expired=0;near=[]
         for b in sorted(p["batches"],key=lambda row:row["expiry"]):
             d=(date.fromisoformat(b["expiry"])-date.today()).days
@@ -327,7 +331,7 @@ def inventory_analysis(snapshot,horizon,expiry_days):
         if stock_risk:risks.append("stock")
         if expiring or expired:risks.append("expiry")
         if stagnant:risks.append("stagnant")
-        results.append({"stockout_dates":sorted(outages,reverse=True),"unknown_days":sum(x.get("in_stock") is None for x in valid),"forecast_ml":fitted,"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
+        results.append({"projection":projection,"stockout_dates":sorted(outages,reverse=True),"unknown_days":sum(x.get("in_stock") is None for x in valid),"forecast_ml":fitted,"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
     return results
 
 def quote(o,q):
@@ -622,8 +626,8 @@ def backtest(items):
         if len(data)<44 or any((date.fromisoformat(data[i]["day"])-date.fromisoformat(data[i+1]["day"])).days!=1 for i in range(43)):continue
         train=data[14:];actual=list(reversed(data[:14]))
         if len(local_ml.usable(actual))!=14 or not local_ml.usable(train):continue
-        fitted=local_ml.fit(train,14)
-        for m,series in zip(metrics,[[sum(d["quantity"] for d in train[:7])/7]*14,fitted["values"] if fitted else [forecast(train)[0]]*14]):
+        fitted=local_ml.seasonal_fit(train,14)
+        for m,series in zip(metrics,[[sum(d["quantity"] for d in local_ml.usable(train)[:7])/len(local_ml.usable(train)[:7])]*14,fitted["values"] if fitted else [forecast(train)[0]]*14]):
             stock=math.ceil((fitted["daily"] if fitted and m is metrics[1] else series[0])*14)+p["minimum"]
             for row,pred in zip(actual,series):
                 m["abs_error"]+=abs(row["quantity"]-pred)

@@ -10,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from . import claim_mail
 from .agents import backtest, tool, ToolError, inventory_analysis, run_agents, utc, quote, llm_status
-from . import db, proactive
+from . import db, proactive, weekly
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=Path(os.getenv("PHARMAGUARD_DATA_DIR",ROOT/"data"));DATA.mkdir(exist_ok=True,parents=True)
@@ -27,7 +27,7 @@ CREATE TABLE IF NOT EXISTS events(id {serial},run_id TEXT,created TEXT,agent TEX
 CREATE TABLE IF NOT EXISTS imports(id {serial}, created TEXT, filename TEXT, rows INTEGER, products INTEGER);
 CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY CHECK(id=1),budget {real},horizon INTEGER,expiry_days INTEGER,language TEXT);
 CREATE INDEX IF NOT EXISTS idx_events_run ON events(run_id);
-INSERT INTO settings VALUES(1,200,14,60,'en') ON CONFLICT(id) DO NOTHING;
+INSERT INTO settings VALUES(1,200,14,90,'en') ON CONFLICT(id) DO NOTHING;
 """
 def initialize():
     with conn() as c:c.script(SCHEMA.format(serial="INTEGER PRIMARY KEY AUTOINCREMENT",real="REAL")+proactive.SCHEMA,SCHEMA.format(serial="BIGSERIAL PRIMARY KEY",real="DOUBLE PRECISION")+proactive.SCHEMA+"""
@@ -48,6 +48,22 @@ def auth(authorization:str=Header(default="")):
         if int(expiration)<time.time() or not hmac.compare_digest(signature,hmac.new(SECRET.encode(),value.encode(),hashlib.sha256).hexdigest()):raise ValueError
         return "demo pharmacist" if MODE=="demo" else "pharmacist"
     except (ValueError,TypeError):raise HTTPException(401,"Please sign in")
+@app.middleware("http")
+async def area_context(request,call_next):
+    token=weekly.area.set(weekly.location(request.headers.get('x-pg-area')))
+    try:return await call_next(request)
+    finally:weekly.area.reset(token)
+
+@app.get('/api/week',dependencies=[Depends(auth)])
+def weekly_conditions():
+    return weekly.read(weekly.area.get() or ('JO',None,None))[0]
+
+@app.get('/api/places',dependencies=[Depends(auth)])
+def lookup(q:str,lang:Literal['ar','en']='ar'):
+    if not 2<=len(q)<=80:raise HTTPException(422,'Invalid search')
+    try:return weekly.search(q,lang)
+    except Exception:raise HTTPException(503,'Location service unavailable')
+
 class Login(BaseModel):password:str=""
 @app.get("/api/health")
 def health():return {"generative":Path(__file__).with_name("qwen-linux").is_file() and __import__("platform").system()=="Linux" and __import__("platform").machine()=="x86_64","mail":claim_mail.settings(),"status":"ok","mode":MODE,"password_required":bool(PASSWORD),"llm_configured":llm_status()["configured"],"llm":llm_status(),"database":db.describe()}
@@ -78,7 +94,7 @@ def overview():
     with conn() as c:
         runs=[dict(r) for r in c.execute("SELECT id,created,goal,status FROM runs ORDER BY created DESC LIMIT 30")]
     orders=external("/orders")["orders"]
-    return {"backtest":backtest(items),"items":items,"as_of":snapshot["as_of"],"demo":snapshot["demo"],"settings":s,"runs":runs,"orders":orders,"metrics":{"products":len(items),"stock_risk":sum("stock" in p["risks"] for p in items),"expiry":sum("expiry" in p["risks"] for p in items),"stagnant":sum(p["stagnant"] for p in items),"stock_value":round(sum(p["available"]*p["cost"] for p in items),2),"expiry_value":round(sum((p["expiry_qty"]+p["expired"])*p["cost"] for p in items),2),"pending_runs":sum(r["status"]=="awaiting_approval" for r in runs)}}
+    return {"backtest":backtest(items),"items":items,"local_day":snapshot.get("local_day",date.today().isoformat()),"as_of":snapshot["as_of"],"demo":snapshot["demo"],"settings":s,"runs":runs,"orders":orders,"metrics":{"products":len(items),"stock_risk":sum("stock" in p["risks"] for p in items),"expiry":sum("expiry" in p["risks"] for p in items),"stagnant":sum(p["stagnant"] for p in items),"stock_value":round(sum(p["available"]*p["cost"] for p in items),2),"expiry_value":round(sum((p["expiry_qty"]+p["expired"])*p["cost"] for p in items),2),"pending_runs":sum(r["status"]=="awaiting_approval" for r in runs)}}
 @app.get("/api/suppliers",dependencies=[Depends(auth)])
 def supplier_list():return external("/suppliers")
 @app.get("/api/runs",dependencies=[Depends(auth)])
@@ -110,7 +126,7 @@ class RunInput(BaseModel):
     scope:Literal["all","stock","expiry","stagnant","auto"]="auto"
     budget:float=Field(default=200,ge=0,le=100000)
     horizon:int=Field(default=14,ge=1,le=90)
-    expiry_days:int=Field(default=60,ge=1,le=365)
+    expiry_days:int=Field(default=90,ge=1,le=365)
 @app.post("/api/runs",dependencies=[Depends(auth)])
 def new_run(payload:RunInput):
     rid="RUN-"+uuid.uuid4().hex[:10].upper()
@@ -202,17 +218,21 @@ def import_file(payload:FileImport):
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 if sum(f.file_size for f in archive.infolist())>8000000:raise ValueError("Workbook too large")
             from openpyxl import load_workbook
-            wb=load_workbook(io.BytesIO(content),read_only=True,data_only=True);it=wb.active.iter_rows(max_col=10,max_row=502,values_only=True);header=next(it);rows=[{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in zip(header,r) if k is not None} for r in it if any(x is not None for x in r)];wb.close()
+            wb=load_workbook(io.BytesIO(content),read_only=True,data_only=True);it=wb.active.iter_rows(max_col=10,max_row=10002,values_only=True);header=next(it);rows=[{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in zip(header,r) if k is not None} for r in it if any(x is not None for x in r)];wb.close()
         else:raise ValueError("Use .csv or .xlsx")
-        if not rows or len(rows)>500:raise ValueError("Expected 1-500 rows")
-        if set(rows[0])-set("sku name category cost minimum batch_id quantity expiry daily_sales".split()):raise ValueError("Use the provided template")
-        output=external("/inventory/import","POST",{"rows":rows})
+        if rows and set(rows[0])=={'sku','day','units','min_available','available'}:
+            if len(rows)>10000:raise ValueError("Maximum 10000 history rows")
+            output=external("/inventory/history","POST",{"rows":rows})
+        else:
+            if not rows or len(rows)>500:raise ValueError("Expected 1-500 rows")
+            if set(rows[0])-set("sku name category cost minimum batch_id quantity expiry daily_sales".split()):raise ValueError("Use the provided template")
+            output=external("/inventory/import","POST",{"rows":rows})
         with conn() as c:c.execute("INSERT INTO imports(created,filename,rows,products) VALUES(?,?,?,?)",(utc(),payload.filename,output["rows"],output["products"]))
         return output
     except (ValueError,UnicodeError,StopIteration,zipfile.BadZipFile,KeyError,TypeError,IndexError,SyntaxError) as e:raise HTTPException(422,str(e)) from e
 @app.get("/api/template",dependencies=[Depends(auth)])
 def sample_template():
-    return Response("sku,name,category,cost,minimum,batch_id,quantity,expiry,daily_sales\nPG-NEW,Example product,General,2.50,10,PG-NEW-A,5,2027-12-31,3\n",media_type="text/csv",headers={"Content-Disposition":'attachment; filename="inventory_template.csv"'})
+    return Response("sku,name,category,cost,minimum,batch_id,quantity,expiry,daily_sales\n\n",media_type="text/csv",headers={"Content-Disposition":'attachment; filename="inventory_template.csv"'})
 class Settings(BaseModel):
     budget:float=Field(ge=0,le=100000)
     horizon:int=Field(ge=1,le=90)

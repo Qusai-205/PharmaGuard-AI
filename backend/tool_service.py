@@ -53,7 +53,7 @@ ALTER TABLE sales ENABLE ROW LEVEL SECURITY;
 ALTER TABLE suppliers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE offers ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;""")
-        if MODE=="demo" and not c.execute("SELECT count(*) FROM products").fetchone()[0]:seed(c)
+        if MODE=="demo" and os.getenv("PG_TEST_FIXTURES")=="1" and not c.execute("SELECT count(*) FROM products").fetchone()[0]:seed(c)
         snapshot(c)
 def seed(c):
     today=date.today()
@@ -108,28 +108,40 @@ def inventory():
         for row in c.execute("""SELECT sku,day,quantity,min_available FROM
             (SELECT s.sku,s.day,s.quantity,d.min_available,row_number() over(partition by s.sku order by s.day desc) rn
              FROM sales s LEFT JOIN daily_stock d ON d.sku=s.sku AND d.day=s.day) ranked
-            WHERE rn<=365 ORDER BY sku,day DESC"""):
+            WHERE rn<=1095 ORDER BY sku,day DESC"""):
             products[row["sku"]]["sales"].append(dict(day=row["day"],quantity=row["quantity"],
                 in_stock=None if row["min_available"] is None else row["min_available"]>0))
         for row in c.execute("SELECT sku,day FROM daily_stock WHERE min_available=0 AND day>=? ORDER BY day DESC",
-                             ((date.fromisoformat(local_day())-timedelta(days=364)).isoformat(),)):
+                             ((date.fromisoformat(local_day())-timedelta(days=1094)).isoformat(),)):
             products[row["sku"]]["stockout_dates"].append(row["day"])
         for order in c.execute("SELECT details FROM orders WHERE status='recorded'"):
             for line in json.loads(order["details"])["lines"]:
                 if line["sku"] in products:
                     products[line["sku"]]["pending"]+=int(line["quantity"])+int(line.get("bonus",0))
+        if MODE=="demo" and os.getenv("VERCEL")=="1" and os.getenv("PG_TEST_FIXTURES")!="1":
+            # Hide only the legacy seeded series, leaving stored rows untouched.
+            seeds={f"PG-{i}" for i in range(101,113)}
+            for sku in seeds.intersection(products):
+                if any(b["id"]==sku+"-A" for b in products[sku]["batches"]) and not any(b["id"]!=sku+"-A" for b in products[sku]["batches"]):
+                    products.pop(sku)
         result=list(products.values())
-        return {"items":result,"source":db.describe()["engine"],"as_of":now(),"demo":MODE=="demo"}
+        return {"local_day":local_day(),"items":result,"source":db.describe()["engine"],"as_of":now(),"demo":MODE=="demo" and os.getenv("PG_TEST_FIXTURES")=="1"}
 
 @app.get("/suppliers",dependencies=[Depends(authorize)])
 def suppliers():
     with connect() as c:
         scores={}
-        if MODE=="demo":
+        if MODE=="demo" and os.getenv("PG_TEST_FIXTURES")=="1":
             for j in range(3):
                 receipts=[(i%10>=j+1,100,100-(i*(j+1)%14),100,100+i%3+j) for i in range(20)]
                 scores[f"S-0{j+1}"]={"on_time":round(sum(x[0] for x in receipts)*100/len(receipts),1),"fill":round(sum(x[2] for x in receipts)*100/sum(x[1] for x in receipts),1),"variance":round((sum(x[4] for x in receipts)/sum(x[3] for x in receipts)-1)*100,1)}
-        return {"suppliers":[{**dict(x),"metrics":scores.get(x["id"])} for x in c.execute("SELECT * FROM suppliers")],"offers":[dict(x) for x in c.execute("SELECT o.*,s.name supplier,s.lead_days FROM offers o JOIN suppliers s ON s.id=o.supplier_id ORDER BY o.sku,o.price")],"as_of":now(),"demo":MODE=="demo"}
+        result={"suppliers":[{**dict(x),"metrics":scores.get(x["id"])} for x in c.execute("SELECT * FROM suppliers")],"offers":[dict(x) for x in c.execute("SELECT o.*,s.name supplier,s.lead_days FROM offers o JOIN suppliers s ON s.id=o.supplier_id ORDER BY o.sku,o.price")],"as_of":now(),"demo":MODE=="demo" and os.getenv("PG_TEST_FIXTURES")=="1"}
+
+        if MODE=="demo" and os.getenv("VERCEL")=="1" and os.getenv("PG_TEST_FIXTURES")!="1":
+            names={"MedSupply Demo","Careline Demo","Jordan Health Demo"}
+            result['suppliers']=[s for s in result['suppliers'] if s['name'] not in names]
+            result['offers']=[o for o in result['offers'] if o['supplier'] not in names]
+        return result
 
 class ImportPayload(BaseModel):
     rows:list[dict]=Field(min_length=1,max_length=10000)
@@ -213,7 +225,7 @@ def create_order(payload:OrderPayload):
                 validated.append({"sku":l["sku"],"offer_id":o["id"],"quantity":q,"bonus":bonus,"price":o["price"],"supplier_id":o["supplier_id"],"cost":round(q*o["price"],2)})
             except (ValueError,KeyError,TypeError) as e:raise HTTPException(422,str(e)) from e
         oid="PG-PO-"+uuid.uuid4().hex[:10].upper();created=now()
-        c.execute("INSERT INTO orders VALUES(?,?,?,?,?)",(oid,payload.request_id,created,json.dumps({"lines":validated,"demo":MODE=="demo"}),"recorded"))
+        c.execute("INSERT INTO orders VALUES(?,?,?,?,?)",(oid,payload.request_id,created,json.dumps({"lines":validated,"demo":MODE=="demo" and os.getenv("PG_TEST_FIXTURES")=="1"}),"recorded"))
         for offer_id,q in offer_usage.items():c.execute("UPDATE offers SET stock=stock-? WHERE id=?",(q,offer_id))
     return {"id":oid,"created":created,"status":"recorded","idempotent":False}
 @app.get("/orders",dependencies=[Depends(authorize)])
@@ -243,3 +255,31 @@ def save_offer(o:OfferInput):
         if prior:oid=prior["id"]
         c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET price=excluded.price,stock=excluded.stock,min_order=excluded.min_order,bonus_every=excluded.bonus_every,bonus_units=excluded.bonus_units",(oid,o.sku,o.supplier_id,round(o.price,2),o.stock,o.min_order,o.bonus_every,o.bonus_units))
     return {"id":oid,"updated":now()}
+
+@app.post("/inventory/history",dependencies=[Depends(authorize)])
+def add_sales(payload:ImportPayload):
+    sales=[];stock=[];seen=set()
+    today=date.fromisoformat(local_day())
+    with connect() as c:
+        skus={p['sku'] for p in c.execute('SELECT sku FROM products')}
+        for i,r in enumerate(payload.rows,2):
+            try:
+                sku=str(r['sku']).strip();day=date.fromisoformat(str(r['day']).split('T')[0])
+                qty=int(str(r['units']));minimum=int(str(r['min_available']));closing=int(str(r['available']))
+                if (sku not in skus or not 0<(today-day).days<=1095 or (sku,day) in seen
+                    or not 0<=qty<=10000000 or not 0<=minimum<=closing<=10000000):raise ValueError()
+            except (KeyError,TypeError,ValueError):
+                raise HTTPException(422,f'Row {i}: unknown SKU, duplicate, date or quantity error')
+            seen.add((sku,day))
+            sales.append((sku,day.isoformat(),qty))
+            stock.append((sku,day.isoformat(),closing,minimum))
+        # Do not overwrite an existing POS observation or a snapshot.
+        for sku in {v[0] for v in sales}:
+            existing={r['day'] for r in c.execute('SELECT day FROM sales WHERE sku=? UNION SELECT day FROM daily_stock WHERE sku=?',(sku,sku))}
+            if any(a==sku and b in existing for a,b,_ in sales):
+                raise HTTPException(409,'History overlaps an existing sale or stock observation')
+        if c.pg:
+            raise HTTPException(409,'Use the authorised stock history loader for Postgres; dashboard role is read-only on stock history.')
+        c.executemany('INSERT INTO sales(sku,day,quantity) VALUES(?,?,?)',sales)
+        c.executemany('INSERT INTO daily_stock(sku,day,available,min_available) VALUES(?,?,?,?)',stock)
+    return dict(products=len({r[0] for r in sales}),rows=len(sales))
