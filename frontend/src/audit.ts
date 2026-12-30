@@ -64,7 +64,7 @@ export function samples(){
  })
 }
 const header=['ref',...sources.flatMap(z=>columns[z].map(k=>z+'_'+k))]
-export const template=()=>Papa.unparse([header,...samples().slice(0,2).map((r,i)=>['TEST-'+(i+1),...sources.flatMap(z=>columns[z].map(k=>r.data[z][k]||''))])])
+export const template=()=>Papa.unparse([header])
 export function parseCSV(txt:string){
  const csv=Papa.parse<string[]>(txt.replace(/^\uFEFF/,''),{skipEmptyLines:'greedy',delimiter:','})
  const cols=csv.data.shift()

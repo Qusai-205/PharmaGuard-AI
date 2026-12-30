@@ -1,10 +1,15 @@
+import {drugs} from './zain/Week'
+import {Activity} from 'lucide-react'
+import {RobotMark} from './zain/components/RobotMark'
+import {PharmacyScene} from './zain/components/PharmacyScene'
+import {WandSparkles} from 'lucide-react'
 import React,{useState,useRef,useEffect} from 'react'
 import {ShieldCheck,ChevronLeft,ArrowLeft,Globe,FileCheck2,Boxes,Info,ArrowRight,CheckCircle2,X,Plus,FileUp,Download,Search,AlertTriangle,ClipboardCheck,Printer,Settings2,Camera,ChevronRight,ArrowLeftRight,History,Home,Check,FileText,CornerDownLeft,ScanLine,Trash2} from 'lucide-react'
 import Papa from 'papaparse'
 import {Entry,Tr,Source,Field,Policy,entry,samples,assess,columns,sources,fields,labels,policies,decimal,money,template,parseCSV,readFields,normalize,blocked,explain} from './audit'
 import {readImage,exampleScan,type Readout} from './readImage'
 type MailEvent={time:string;recipient:string;status:string}
-type Props={mail?:{enabled:boolean;sandbox:boolean;recipient:string};receipt:(ref:string,amount?:number)=>Promise<any>;ar:boolean;t:Tr;language:()=>void;stock:()=>void;busy:boolean;error:string;password?:React.ReactNode;demo:boolean}
+type Props={mail?:{enabled:boolean;sandbox:boolean;recipient:string};receipt:(ref:string,amount?:number)=>Promise<any>;ar:boolean;t:Tr;language:()=>void;stock:(dest?:'overview'|'simulator'|'week')=>void;alerts:React.ReactNode;active:string;busy:boolean;error:string;password?:React.ReactNode;demo:boolean}
 function Art({stock=false}:{stock?:boolean}){
  return <svg className="pg-art" viewBox="0 0 260 200" fill="none" aria-hidden="true">
  <defs><linearGradient id="paper"><stop stopColor="#fff"/><stop offset="1" stopColor="#e2f5f5"/></linearGradient><linearGradient id="ink" x2=".8" y2="1"><stop stopColor="#36bdac"/><stop offset="1" stopColor="#097274"/></linearGradient></defs>
@@ -25,7 +30,7 @@ function saveText(data:string,name:string){
 export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  const {t,ar,mode,setMode}=p
  const Arrow=ar?ArrowLeft:ArrowRight
- const [rows,setRows]=useState<Entry[]>(()=>p.demo?samples():[]),[rules,setRules]=useState<Record<string,Policy>>(()=>({...policies}))
+ const [rows,setRows]=useState<Entry[]>(()=>p.demo?samples():[]),[rules,setRules]=useState<Record<string,Policy>>(()=>(p.demo?{...policies}:{}))
  const [selected,select]=useState(''),[guide,help]=useState(false)
  const [panel,show]=useState(''),[search,query]=useState(''),[filter,choose]=useState('all'),[flash,say]=useState('')
  const [draft,edit]=useState<Entry|null>(null),[source,src]=useState<Source>('rx'),[company,insurer]=useState('')
@@ -62,25 +67,41 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  function home(){if(panel==='edit'&&dirty&&!window.confirm(t('Discard unsaved changes?','تجاهل التغييرات غير المحفوظة؟')))return;open('');setMode('home')}
  function startEdit(r:Entry,z:Source='rx'){reset();src(z);edit(JSON.parse(JSON.stringify(r)));show('edit')}
  function record(r:Entry,change:Partial<Entry>,event:string){
-  const updated={...r,...change,history:[new Date().toLocaleString(ar?'ar-JO':'en-GB')+' · '+event,...r.history]}
+  const updated={...r,...change,history:[new Date().toLocaleString(ar?'ar-JO-u-nu-latn':'en-GB')+' · '+event,...r.history]}
   setRows(prev=>prev.some(x=>x.id===r.id)?prev.map(x=>x.id===r.id?updated:x):[updated,...prev]);open(r.id);say(t('Saved for this session','تم الحفظ في هذه الجلسة'))
  }
  const goClaims=()=>{open('');choose('all');query('');setMode('claims')}
- const notice= <div className="cg-foot"><ShieldCheck size={17}/>{t('Synthetic records only. Reviews reset on reload. No insurer connection.','استخدم أمثلة وهمية فقط. تُمسح المراجعات عند التحديث. لا يوجد ربط بشركة تأمين.')}</div>
+ const notice= <div className="cg-foot"><ShieldCheck size={17}/>{t('Use de-identified records only. Reviews reset on reload. No insurer connection.','استخدم بيانات منزوعة الهوية فقط. تُمسح المراجعات عند التحديث. لا يوجد ربط بشركة تأمين.')}</div>
  const actions=<><button className="cg-plain" onClick={()=>help(!guide)}><Info size={17}/>{t('Help','مساعدة')}</button><button className="cg-plain" onClick={p.language}><Globe size={17}/>{ar?'English':'العربية'}</button></>
- const head=<header className="cg-top"><div><button className="cg-brand" onClick={home} dir="ltr"><span><ShieldCheck size={25}/></span>PharmaGuard <em>AI</em></button><nav>{mode==='claims'&&!panel&&<button className="cg-plain cg-switch" onClick={p.stock}><Boxes size={17}/>{t('Pharmacy','الصيدلية')}</button>}{actions}</nav></div></header>
+ const switchTo=(next:string)=>{
+   if(panel==='edit'&&dirty&&!window.confirm(t('Discard unsaved changes?','تجاهل التغييرات غير المحفوظة؟')))return
+   if(next==='claims')goClaims()
+   else {reset();p.stock(next==='week'?'week':next==='simulator'?'simulator':'overview')}
+ }
+ const head=<div className="zin"><header className="z-top">
+ <button className="z-brand" onClick={home}><RobotMark/><span><span className="z-brand-word">PharmaGuard</span><span className="z-brand-sub">{p.demo?t('Demo pharmacy','صيدلية تجريبية'):t('Pharmacy workspace','مساحة الصيدلية')}</span></span></button>
+ <nav className="workspace-nav">{[
+ {id:'claims',name:t('Insurance audit','تدقيق التأمين'),icon:ShieldCheck},
+ {id:'overview',name:t('Inventory','إدارة المخزون'),icon:Boxes},
+ {id:'week',name:t('Respiratory week','الأسبوع المرضي'),icon:Activity},
+ {id:'simulator',name:t('What if?','ماذا لو؟'),icon:WandSparkles}
+ ].map(n=><button key={n.id} data-testid={'nav-'+n.id} disabled={n.id!=='claims'&&p.busy} className={(mode==='stock'?(p.active==='week'?'week':p.active==='simulator'?'simulator':'overview'):mode)===n.id?'active':''} onClick={()=>switchTo(n.id)}><span className="nav-tile"><n.icon size={19}/></span><span className="nav-label">{n.name}</span></button>)}</nav>
+ <div className="z-actions">{actions}</div></header>{p.alerts}</div>
  const hints=guide&&<div className="cg-help"><button onClick={()=>help(false)} aria-label={t('Close','إغلاق')}><X size={18}/></button><b>{t('First visit?','أول مرة هون؟')}</b> {t('Open ClaimGuard, select a case and compare the highlighted fields. Try CG-105 first. To view stock and buying plans, choose Pharmacy management.','افتح تدقيق التأمين، واختَر الحالة CG-105 وشوف الحقول الملوّنة. للمخزون وطلبات الشراء اختَر إدارة الصيدلية.')} </div>
- if(mode==='stock')return null
- if(mode==='home')return <div className="cg cg-home">{head}<main>{hints}
- <div className="cg-intro"><div className="cg-eyebrow"><i/>{p.demo?t('Demo workspace','مساحة تجريبية'):t('Pharmacy workspace','مساحة الصيدلية')}</div><h1>{t('What would you like to do?','شو بدك تعمل اليوم؟')}</h1><p>{t('Pick a task. You can switch at any time.','اختَر المهمة اللي بدك تبدأ فيها. بتقدر تتنقّل بين القسمين بأي وقت.')}</p></div>
- {p.password}
- <div className="cg-cards">{[false,true].map(stock=><button key={String(stock)} aria-label={stock?t('Open pharmacy','دخول الصيدلية'):t('Open ClaimGuard','ابدأ التدقيق')} className={'cg-option '+(stock?'stock':'audit')} onClick={stock?p.stock:goClaims} disabled={p.busy}>
- <div className="cg-picture"><Art stock={stock}/></div>
- <div className="cg-copy"><span className="cg-kicker" dir="ltr">{stock?'Pharmacy Management':'ClaimGuard AI'}</span>
- <h2>{stock?t('Manage pharmacy','إدارة الصيدلية'):t('Audit insurance claims','تدقيق التأمين')}</h2>
- <p>{stock?t('Check stock, expiry dates and what to order within budget.','تابع الكميات والصلاحية، واعرف شو تطلب ضمن ميزانيتك.'):t('Compare the prescription, insurance approval and actual dispensing before submission.','قارن الوصفة مع موافقة التأمين وسجل الصرف، واكتشف الفروقات قبل تقديم المطالبة.')}</p>
- <span className="cg-cta">{p.busy&&stock&&!p.password?t('Opening…','جارٍ الفتح…'):stock?t('Open pharmacy','دخول الصيدلية'):t('Open ClaimGuard','ابدأ التدقيق')}<Arrow size={19}/></span></div></button>)}</div>
- {p.error&&<p className="cg-warn">{p.error}</p>}{notice}</main></div>
+ if(mode==='stock')return <>{head}{hints}</>
+ if(mode==='home')return <>{head}<div className="zin"><main className="main-wrap">{hints}
+ <section className="hero"><div><div className="eyebrow"><span className="eyebrow-line"/>{t('Your pharmacy workspace','مساحة عمل الصيدلي')}</div>
+ <h1>{t('Check every claim.','دقّق كل مطالبة.')}<br/><em>{t('Plan every order.','وخطّط لكل طلبية.')}</em></h1>
+ <p className="hero-copy">{t('Match prescriptions with approvals and dispensing records. Plan orders around stock, expiry dates and recorded demand.','طابق الوصفة مع موافقة التأمين وسجل الصرف، وخطّط للشراء حسب المخزون والصلاحية والطلب المسجّل.')}</p>
+ <div className="hero-actions"><button className="guided-cta" onClick={goClaims}>{t('Open ClaimGuard','ابدأ التدقيق')}<Arrow size={18}/></button><button className="impact-link" disabled={p.busy} onClick={()=>p.stock()}>{t('Open pharmacy','دخول الصيدلية')}<Boxes size={17}/></button></div></div>
+ <div className="visual-stage"><PharmacyScene/></div></section>
+ <div className="cg">{p.password}{p.error&&<p role="alert" className="cg-warn">{p.error}</p>}</div>
+ <div className="launch">{[
+ [ShieldCheck,t('Review a claim','راجع مطالبة'),t('Identify quantity, price and copay differences.','اكتشف فرق الكمية والسعر ونسبة التحمّل.'),'claims'],
+ [Boxes,t('Check inventory','افحص المخزون'),t('Track batches and prevent shortages.','راجع التشغيلات وتوقّع النواقص.'),'overview'],
+ [WandSparkles,t('What if?','ماذا لو؟'),t('Compare four plans within your budget.','قارن 4 خطط شراء ضمن ميزانيتك.'),'simulator']
+ ].map(([Icon,title,description,id]:any)=><button key={id} disabled={id!=='claims'&&p.busy} onClick={()=>switchTo(id)}><Icon/><strong>{title}</strong><span>{description}</span><Arrow/></button>)}</div>
+ {notice}</main></div></>
  const back=<button className="cg-plain cg-back" onClick={()=>{if(panel){if(dirty&&!window.confirm(t('Discard unsaved changes?','تجاهل التغييرات غير المحفوظة؟')))return;reset()}else if(selected)open('');else home()}}>{ar?<ChevronRight/>:<ChevronLeft/>}{panel||selected?t('Back','رجوع'):t('Home','الرئيسية')}</button>
  const badge=(lv:string)=><span className={'cg-badge '+lv}>{statuses[lv]}</span>
  const columnsTitle=[t('Line reference','مرجع البند'),t('Product','الصنف'),L.insurer,t('Result','نتيجة المطابقة'),t('Difference','الفرق'),t('Follow-up','المتابعة')]
@@ -88,6 +109,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  const mailMode=p.mail?.enabled?(p.mail.sandbox?t('Isolated SMTP test inbox','صندوق اختبار SMTP معزول'):t('SMTP configured','بريد SMTP مهيّأ')):t('Email off · Run start-sandbox.bat for SMTP','البريد غير مفعّل هنا · لتجربته شغّل start-sandbox.bat')
  const summary= <><div className="cg-title"><div><span className="cg-kicker">ClaimGuard AI</span><h1>{t('Insurance review','تدقيق التأمين')}</h1><p>{t('Choose a line to see the evidence, or add your own example.','اختَر بندًا لتشوف سبب النتيجة، أو أضف مثالًا من عندك.')}</p></div>
  <div className="cg-actions"><button className="cg-btn light" onClick={()=>show('upload')}><FileUp/>{t('Import CSV','استيراد ملف')}</button><button className="cg-btn" onClick={()=>startEdit(entry())}><Plus/>{t('New claim','مطالبة جديدة')}</button></div></div>
+ {!p.demo&&<section className="cg-try"><ScanLine/><div><b>{t('Read a printed document','قراءة مستند مطبوع')}</b><div>{t('Use a de-identified image and review every extracted field.','ارفع صورة منزوعة الهوية وراجع الحقول المستخرجة قبل اعتمادها.')}</div></div><button className="cg-btn" onClick={()=>{startEdit(entry());guideScan(true)}}>{t('Upload an image','ارفع صورة')}</button></section>}
  {p.demo&&<section className="cg-try"><ScanLine/><div><b>{t('Printed document OCR','قراءة مستند بتقنية OCR')}</b><div>{t('Try a printed dispensing record against a sample prescription and approval.','جرّب استخراج بيانات سجل صرف مطبوع ومقارنتها بوصفة وموافقة تجريبيتين.')}</div></div><button className="cg-btn" onClick={demoRead}>{t('Try a sample image','جرّب صورة جاهزة')}</button><button className="cg-btn light" onClick={()=>{startEdit(entry());guideScan(true)}}>{t('Upload an image','ارفع صورة')}</button></section>}
  {p.demo&&<div className="ocr-mail"><span>{mailMode}</span>{!p.mail?.enabled&&location.protocol!=='file:'&&<a className="cg-plain" href="https://qusai-205.github.io/PharmaGuard-AI/ClaimGuard_SMTP_Demo.mp4" target="_blank" rel="noopener noreferrer">{t('Watch recorded SMTP test · 18s','شاهد تسجيل اختبار البريد · ١٨ ثانية')}</a>}<button className="cg-plain" onClick={()=>{const sample=rows.find(r=>r.ref==='CG-103'&&r.demo);if(sample)open(sample.id)}} disabled={!rows.some(r=>r.ref==='CG-103'&&r.demo)}>{t('Review test receipt CG-103','مراجعة إيصال الاختبار CG-103')}<Arrow size={15}/></button></div>}
  <div className="cg-metrics">{['conflict','review','clear','sum'].map((lv,i)=>{const Icon=[AlertTriangle,FileText,CheckCircle2,ArrowLeftRight][i];return <button key={lv} className={lv} onClick={()=>{choose(lv==='sum'?'all':lv);query('')}}><span><Icon size={19}/>{i===3?t('Total differences','مجموع الفروقات'):statuses[lv]}</span><b>{i===3?currency(stats.reduce((s,x)=>s+(Number.isFinite(x.difference)?x.difference:0),0)):count(lv)}</b></button>})}</div>
@@ -99,7 +121,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  {!view.length&&<p className="cg-empty">{t('No matching records. Add a line or clear the filter.','لا توجد بنود مطابقة. أضف بندًا أو غيّر التصفية.')}</p>}</section>
  <div className="cg-actions cg-bottom"><button className="cg-plain" onClick={()=>show('rules')}><Settings2/>{t('Insurance rules','شروط التأمين')}</button>
  <button className="cg-plain" disabled={!view.length} onClick={()=>saveText(Papa.unparse(view.map(x=>({reference:x.r.ref,product:x.r.data.sale.product,result:statuses[x.level],issues:x.issues.map(i=>i.text).join(' | '),difference_jod:Number.isFinite(x.difference)?x.difference:'',stage:statuses[x.r.stage],paid_jod:x.r.paid,history:x.r.history.join(' | ')})),{escapeFormulae:true}),'ClaimGuard.csv')}><Download/>{t('Export results','تصدير النتائج')}</button>
- {p.demo&&<button className="cg-plain" onClick={()=>{if(window.confirm(t('Replace session data and rules with the examples?','استبدال بيانات التأمين وشروط الجلسة بالأمثلة؟'))){setRows(samples());setRules({...policies});goClaims()}}}><History/>{t('Reset examples','استعادة الأمثلة')}</button>}</div></>
+ {p.demo&&<button className="cg-plain" onClick={()=>{if(window.confirm(t('Replace session data and rules with the examples?','استبدال بيانات التأمين وشروط الجلسة بالأمثلة؟'))){setRows(samples());setRules(p.demo?{...policies}:{});goClaims()}}}><History/>{t('Reset examples','استعادة الأمثلة')}</button>}</div></>
  async function handleCSV(file?:File){
   if(!file)return
   try{if(file.size>2000000)throw Error();const added=parseCSV(await file.text());if(added.some(x=>!x.ref))throw Error()
@@ -107,7 +129,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
   }catch{say(t('Check the template, references and limit of 200 rows.','راجع أعمدة النموذج ومراجع البنود والحد الأقصى ٢٠٠ صف.'))}
  }
  const upload=<section className="cg-box cg-pad"><h1>{t('Import claim lines','استيراد بنود المطالبات')}</h1><p>{t('Use one row per item with a unique line reference. Keep the header unchanged and use fictional codes only.','خصّص صفًا لكل صنف ومرجعًا فريدًا لكل بند. حافظ على أسماء الأعمدة واستخدم رموزًا وهمية فقط.')}</p>
- <div className="cg-actions"><button className="cg-btn light" onClick={()=>saveText(template(),'ClaimGuard-sample.csv')}><Download/>{t('Download sample','تنزيل نموذج تجريبي')}</button><label className="cg-input">CSV · 2 MB<input type="file" accept=".csv" onChange={e=>handleCSV(e.target.files?.[0])}/></label></div>
+ <div className="cg-actions"><button className="cg-btn light" onClick={()=>saveText(template(),'ClaimGuard-sample.csv')}><Download/>{t('Download template','تنزيل قالب فارغ')}</button><label className="cg-input">CSV · 2 MB<input type="file" accept=".csv" onChange={e=>handleCSV(e.target.files?.[0])}/></label></div>
  <p>{t('For a printed image, choose New claim, then Read image for each document.','لصورة مطبوعة اختَر مطالبة جديدة، ثم قراءة صورة لكل مستند.')}</p></section>
  function rule(name:string,field:keyof Policy){
   const r=rules[name]
@@ -155,7 +177,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  const editor=draft&&<section className="cg-box cg-pad">
  <h1>{rows.some(x=>x.id===draft.id)?t('Review source data','مراجعة البيانات'):t('New claim line','بند مطالبة جديد')}</h1>
  <p>{t('Enter one item at a time. Use an anonymous beneficiary code. Leave uncertain values blank.','أدخل صنفًا واحدًا في كل مرة. استخدم رمزًا وهميًا للمنتفع واترك أي معلومة غير مؤكدة فارغة.')}</p>
- <label className="cg-input">{t('Unique line reference','مرجع فريد للبند')}<input value={draft.ref} maxLength={60} placeholder="CG-106" onChange={e=>{edit({...draft,ref:e.target.value});verify(false);mark(true)}}/></label>
+ <label className="cg-input">{t('Unique line reference','مرجع فريد للبند')}<input value={draft.ref} maxLength={60}  onChange={e=>{edit({...draft,ref:e.target.value});verify(false);mark(true)}}/></label>
  <div className="cg-steps">{sources.map((z,i)=><button key={z} aria-pressed={source===z} onClick={()=>changeSource(z)}><b>{i+1}</b>{L[z]}</button>)}</div>
  <details className="cg-scan" key={source} open={guided||!!image||reading}><summary><ScanLine size={20}/>{t('Read a printed image','قراءة صورة مطبوعة')} · {L[source]}</summary>
  <p>{t('Local OCR for printed text. Choose a language. Check all suggestions against the original. No handwriting guarantee.','قراءة محلية للنص المطبوع. اختر لغة الصورة وراجع النتيجة مع الأصل. قراءة الخط اليدوي غير مضمونة.')}</p>
@@ -170,9 +192,9 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  <small>{t('Score = lowest OCR word confidence on the line. Below 85, check the original. Scores do not guarantee accuracy. Edit the text above to correct it. Blank or repeated fields are skipped.','الدرجة هي أقل ثقة لكلمة في السطر. ننبّه تحت ٨٥، والدرجة لا تضمن الصحة. صحّح النص أعلاه عند الحاجة. لا تُنقل الحقول الناقصة أو المكرّرة.')}</small>
  {needsReview&&<label className="cg-tick"><input type="checkbox" checked={reviewed} onChange={e=>review(e.target.checked)}/>{t('I verified flagged values against the image','تحققت من القيم المنبّه عليها في الصورة')}</label>}
  {!!Object.keys(suggested).length&&<button className="cg-btn light" disabled={needsReview&&!reviewed} onClick={()=>{edit({...draft,history:[t('OCR suggestions applied · ','تطبيق اقتراحات القراءة · ')+L[source]+' · '+Object.keys(suggested).length,...draft.history],data:{...draft.data,[source]:{...draft.data[source],...suggested}}});changeSource(source);guideScan(false);mark(true);verify(false);say(t('Check the suggested values before saving.','راجع القيم المقترحة قبل الحفظ.'))}}>{t('Apply suggestions','استخدام القيم المقترحة')}</button>}</>}</details>
- <div className="cg-grid">{columns[source].map(k=>{
+ <datalist id="drug-list">{drugs.map(([name,strength])=><option key={name} value={name}>{strength}</option>)}</datalist><div className="cg-grid">{columns[source].map(k=>{
  const options=k==='decision'?['approved','denied']:k==='signed'||k==='attachment'?['yes','no']:null
- return <label key={k} className="cg-input">{L[k]}{options?<select value={draft.data[source][k]||''} onChange={e=>update(k,e.target.value)}><option value="">{t('Unknown','غير مؤكد')}</option>{options.map(o=><option key={o} value={o}>{value(k,o)}</option>)}</select>:<input maxLength={100} value={draft.data[source][k]||''} onChange={e=>update(k,e.target.value)} placeholder={k==='insurer'?'Demo A':k==='member'?'B-205':k==='strength'?'500 mg':''} list={k==='insurer'?'insurers':undefined}/>}</label>
+ return <label key={k} className="cg-input">{L[k]}{options?<select value={draft.data[source][k]||''} onChange={e=>update(k,e.target.value)}><option value="">{t('Unknown','غير مؤكد')}</option>{options.map(o=><option key={o} value={o}>{value(k,o)}</option>)}</select>:<input maxLength={100} value={draft.data[source][k]||''} onChange={e=>update(k,e.target.value)} placeholder={L[k]} list={k==='product'?'drug-list':k==='insurer'?'insurers':undefined}/>}</label>
  })}</div><datalist id="insurers">{Object.keys(rules).map(n=><option key={n} value={n}/>)}</datalist>
  <div className="cg-actions">{source!=='sale'?<button className="cg-btn" onClick={()=>changeSource(source==='rx'?'auth':'sale')}>{t('Next','التالي')} · {source==='rx'?L.auth:L.sale}<Arrow/></button>:<label className="cg-tick"><input type="checkbox" checked={confirm} onChange={e=>verify(e.target.checked)}/>{t('I checked the entries against the source documents','راجعت القيم مع المستندات المتاحة')}</label>}
  {source==='sale'&&<button className="cg-btn" disabled={!confirm||!draft.ref.trim()||reading} onClick={()=>record(draft,{ref:draft.ref.trim(),stage:'open'},t('Data saved and checked','حفظ البيانات وإعادة المطابقة'))}>{t('Save and compare','حفظ ومطابقة')}</button>}</div>
@@ -217,7 +239,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
    <small>{p.mail.sandbox?t('Isolated sandbox. Nothing goes to a public inbox.','خادم اختبار معزول. لن تصل الرسالة لبريد خارجي.'):t('Only the demo reference and amount are sent.','تحتوي الرسالة رقم المطالبة الوهمية ومبلغها فقط.')}</small>
    {!stop&&<><label className="cg-tick"><input type="checkbox" checked={approved} disabled={sending||!events[r.ref]} onChange={e=>approve(e.target.checked)}/>{t('I approve sending this receipt','أوافق على إرسال الإيصال أعلاه')}</label>
    <button className="cg-btn" disabled={!approved||sending} onClick={send}>{sending?t('Sending…','جارٍ الإرسال…'):t('Send receipt','إرسال الإيصال')}</button></>}</>:<p>{t('Mail is disabled here. Use the configured server edition.','الإرسال غير مفعّل في هذه النسخة. استخدم نسخة الخادم المهيأة للبريد.')}</p>}</div>}
-   {r.demo&&log.length>0&&<div className="cg-mail-log" role="status"><b>{t('Email log','سجل البريد')}</b>{log.map((e,i)=><p key={i}>{new Date(e.time).toLocaleString(ar?'ar-JO':'en-GB')} · <bdi>{e.recipient}</bdi><br/>{mailLabels[e.status]||mailLabels.unknown}</p>)}</div>}
+   {r.demo&&log.length>0&&<div className="cg-mail-log" role="status"><b>{t('Email log','سجل البريد')}</b>{log.map((e,i)=><p key={i}>{new Date(e.time).toLocaleString(ar?'ar-JO-u-nu-latn':'en-GB')} · <bdi>{e.recipient}</bdi><br/>{mailLabels[e.status]||mailLabels.unknown}</p>)}</div>}
    {r.history.map((x,i)=><small key={i}>{x}</small>)}</section></div></div></>
  }
  return <div className="cg">{head}<main>{back}{hints}{flash&&<div className="cg-help" role="status">{flash}</div>}{panel==='rules'?policy:panel==='upload'?upload:panel==='edit'?editor:current?renderCase():summary}{notice}</main></div>
