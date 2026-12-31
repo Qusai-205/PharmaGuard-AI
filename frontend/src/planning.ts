@@ -30,9 +30,24 @@ export function quotes(p:Stock,offers:Offer[],qty:number,budget=Infinity){
 export function simulate(items:Stock[],offers:Offer[],budget:number,length:number,delay:number,today:string){
  let left=budget
  const list=items.filter(p=>p.risks.includes('stock')&&p.need>0).sort((a,b)=>(a.days_cover??Infinity)-(b.days_cover??Infinity)||b.need-a.need)
+ const basket=new Map<string,NonNullable<ReturnType<typeof priceOffer>>>()
+ const urgent=(p:Stock)=>Math.max(0,p.need-p.minimum)
+ const reserve=list.flatMap(p=>{
+  const best=quotes(p,offers,urgent(p)).filter(o=>o.covered===urgent(p)&&o.lead_days<length).sort((a,b)=>a.cost-b.cost)[0]
+  return best?[{p,best}]:[]
+ }).sort((a,b)=>a.best.cost-b.best.cost)
+ for(const {p,best} of reserve)if(best.cost<=left){basket.set(p.sku,best);left=round(left-best.cost)}
+ for(const safety of [false,true])for(const p of list){
+  const current=basket.get(p.sku),target=safety?p.need:urgent(p)
+  if(!target||(current&&current.units>=target))continue
+  const cap=round(left+(current?.cost||0))
+  const candidate=quotes(p,offers,target,cap).find(o=>o.lead_days<length)
+  if(candidate&&(!current||current.units<candidate.units)){
+   basket.set(p.sku,candidate);left=round(cap-candidate.cost)
+  }
+ }
  const lines=list.map(p=>{
-  const offer=quotes(p,offers,p.need,left)[0]
-  left=round(left-(offer?.cost||0))
+  const offer=basket.get(p.sku)
   function project(wait:number){
    const lots=p.batches.map(b=>({end:(Date.parse(b.expiry)-Date.parse(today))/86400000,q:b.quantity})).filter(b=>b.end>=0).sort((a,b)=>a.end-b.end)
    let shortage=0,days=0,expired=0

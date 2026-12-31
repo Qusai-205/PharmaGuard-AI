@@ -75,3 +75,8 @@ html body,html[dir=rtl] body{font-family:Tajawal,PGArabic,sans-serif;background:
  .week-grid article:first-child::after{content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;background:linear-gradient(#102743de,rgba(16,39,67,.82) 58%,transparent 82%)}
  .week-grid article:first-child::before{background-size:cover,auto 78%}
 }
+.pg-panel{margin-block:16px;overflow-wrap:anywhere;line-height:1.8}
+.pg-panel summary{cursor:pointer;color:#075d60;font-weight:800}
+.pg-panel input:not([type=checkbox]){border:1px solid #8caeb2;border-radius:10px;padding:10px;max-width:100%;width:100%;background:white;color:#102743}
+.pg-panel input[type=checkbox]{width:18px;height:18px;accent-color:#167d7f;vertical-align:middle}
+.pg-panel button{margin:6px}
