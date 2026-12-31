@@ -79,6 +79,10 @@ export default function Studio({items,offers,horizon,windowDays,today,t,commit,d
  const total=(k:'frozen'|'risk'|'candidates')=>capital.reduce((sum,x)=>sum+x[k]*x.p.cost,0)
  const matches=matchRequests(items,requests,horizon,today)
  const simulation=simulate(items,offers||[],cash,horizon,delay,today)
+ const [retail,setRetail]=useState<Record<string,string>>({})
+ const riskRows=simulation.lines.filter(x=>x.now.shortage||x.later.shortage)
+ const complete=simulation.lines.every(x=>x.p.observations>0)&&riskRows.every(({p})=>retail[p.sku]&&Number.isFinite(+retail[p.sku])&&+retail[p.sku]>=0)
+ const loss=(period:'now'|'later',gross:boolean)=>riskRows.reduce((v,x)=>v+x[period].shortage*(Number(retail[x.p.sku])-(gross?x.p.cost:0)),0)
  const choices=custom||offers||[]
  const item=items.find(p=>p.sku===sku)
  const bids=item?quotes(item,choices,qty):[]
@@ -109,6 +113,12 @@ export default function Studio({items,offers,horizon,windowDays,today,t,commit,d
  <p>{t('Same basket and prices over','نفس السلة والأسعار على مدى')} {horizon} {t('days. Constant daily demand, stock issued by earliest expiry. New stock assumed valid. Pending orders reduce purchases but have no assumed arrival.','يومًا. نفترض طلبًا يوميًا ثابتًا وصرف الأقرب انتهاءً أولًا وصلاحية الوارد الجديد. تُخصم الطلبات المعلقة من حاجة الشراء دون افتراض موعد وصولها.')}</p>
  {!offers?<p>{t('Waiting for supplier data','بانتظار بيانات الموردين')}</p>:<>
  <div className="studio-stats">{card(t('Basket cost','تكلفة السلة'),money(simulation.spent))}{card(t('Unspent','المتبقي'),money(simulation.left))}{card(t('Extra unmet units if delayed','وحدات عجز إضافية بالتأجيل'),round(simulation.lines.reduce((s,x)=>s+x.later.shortage-x.now.shortage,0)).toString())}</div>
+ {riskRows.length>0&&<div className="pg-panel"><h3>{t('Potential lost sales and gross profit','المبيعات والربح الإجمالي المحتمل فقدانهما')}</h3>
+ <p>{t('Enter selling prices for this session. Unmet units × selling price or unit margin. Assumes unmet demand is lost.','أسعار البيع لهذه الجلسة فقط. نضرب العجز بسعر البيع أو هامش الوحدة بعد طرح التكلفة. تقدير يفترض أن الطلب الفائت لن يُعوّض.')}</p>
+ <div className="form-grid">{riskRows.map(({p})=><label key={p.sku}>{p.name} · {p.sku}<input type="number" min="0" step="0.001" placeholder={t('Selling price','سعر البيع')} value={retail[p.sku]??''} onChange={e=>setRetail({...retail,[p.sku]:e.target.value})}/></label>)}</div>
+ {complete?<Table head={[t('Scenario','الخيار'),t('Lost sales','مبيعات فائتة'),t('Lost gross profit','ربح إجمالي فائت')]}>
+ {(['now','later'] as const).map(q=><tr key={q}><td>{q==='now'?t('Buy today','شراء اليوم'):t('Delay','تأجيل')}</td><td>{money(loss(q,false))}</td><td>{money(loss(q,true))}</td></tr>)}
+ <tr><td>{t('Additional loss from delay','الفارق بسبب التأجيل')}</td><td>{money(loss('later',false)-loss('now',false))}</td><td>{money(loss('later',true)-loss('now',true))}</td></tr></Table>:<p>{t('Complete selling prices and sales history to calculate.','أكمل أسعار البيع وسجل المبيعات لحساب التقدير.')}</p>}</div>}
  <Table head={[product,t('Supplier · lead days','المورّد · أيام التوريد'),units,t('Shortage today*','عجز الشراء اليوم*'),t('Shortage if delayed*','عجز التأجيل*'),t('Shortage days · now / later','أيام العجز · اليوم / التأجيل')]}>{simulation.lines.map(({p,offer,now,later})=><tr key={p.sku}><td>{p.name}</td><td>{offer?offer.supplier+' · '+offer.lead_days:t('Outside budget or unavailable','خارج الميزانية أو غير متاح')}</td><td>{offer?.units||0}</td><td>{now.shortage}</td><td>{later.shortage}</td><td dir="ltr">{now.days} / {later.days}</td></tr>)}</Table>
  <p>{t('* Expected unmet units over the entire horizon. Cases without sales data cannot quantify demand.','* وحدات الطلب غير الملبّى طوال الفترة لكل خيار. لا يمكن تقدير الطلب دون بيانات مبيعات.')}</p>
  {!simulation.lines.length&&<p>{t('No current replenishment needs','لا توجد احتياجات شراء حاليًا')}</p>}</>}</>}

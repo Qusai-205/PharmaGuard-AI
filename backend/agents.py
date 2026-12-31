@@ -10,7 +10,7 @@ from contextvars import ContextVar
 from datetime import date, datetime, timezone
 from urllib.parse import urlparse
 import httpx
-from . import local_ml, weekly
+from . import local_ml, weekly, review
 
 TOOL_URL=os.environ.get("PHARMAGUARD_TOOL_URL","http://127.0.0.1:8001").rstrip("/")
 TOOL_KEY=os.environ.get("PHARMAGUARD_TOOL_KEY","local-demo-tool")
@@ -288,6 +288,7 @@ def forecast(sales):
 
 def inventory_analysis(snapshot,horizon,expiry_days):
     results=[]
+    today=date.fromisoformat(snapshot['local_day']) if snapshot.get('local_day') else date.today()
     loc=weekly.area.get() or weekly.location('')
     signals=weekly.read(loc)[1] if loc and any(len(p['sales'])>=84 for p in snapshot['items']) else None
     for p in snapshot["items"]:
@@ -302,7 +303,7 @@ def inventory_analysis(snapshot,horizon,expiry_days):
             daily=fitted["daily"]=round(sum(projection[:horizon])/horizon,2)
         available=0;expiring=0;expired=0;near=[]
         for b in sorted(p["batches"],key=lambda row:row["expiry"]):
-            d=(date.fromisoformat(b["expiry"])-date.today()).days
+            d=(date.fromisoformat(b["expiry"])-today).days
             if d<0:expired+=b["quantity"]
             else:
                 available+=b["quantity"]
@@ -326,19 +327,21 @@ def inventory_analysis(snapshot,horizon,expiry_days):
         target=math.ceil(daily*max(horizon,lead or 0))+safety
         need=max(0,target-usable-pending)
         stock_risk=need>0 and (usable+pending <= (reorder if reorder is not None else target) or days is not None and days<=horizon)
-        stagnant=available>0 and (sum(x["quantity"] for x in valid[:30])<=1 and observations>=14)
+        idle=review.idle_days(p["sales"],today)
+        stage=next((n for n in (90,60,30) if available and idle>=n),0)
+        stagnant=bool(stage)
         risks=[]
         if stock_risk:risks.append("stock")
         if expiring or expired:risks.append("expiry")
         if stagnant:risks.append("stagnant")
-        results.append({"projection":projection,"stockout_dates":sorted(outages,reverse=True),"unknown_days":sum(x.get("in_stock") is None for x in valid),"forecast_ml":fitted,"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
+        results.append({"idle_days":idle,"idle_stage":stage,"idle_value":round(available*p["cost"],2) if stage else 0,"projection":projection,"stockout_dates":sorted(outages,reverse=True),"unknown_days":sum(x.get("in_stock") is None for x in valid),"forecast_ml":fitted,"sku":p["sku"],"name":p["name"],"category":p["category"],"available":available,"usable":usable,"target":target,"horizon":horizon,"lead":lead,"safety":safety,"reorder":reorder,"at_risk":at_risk,"pending":pending,"minimum":p["minimum"],"cost":p["cost"],"daily":daily,"days_cover":days,"need":need,"expiry_qty":expiring,"expired":expired,"near_batches":near,"stagnant":stagnant,"risks":risks,"confidence":confidence,"observations":observations,"updated":p["updated"],"limited":limited,"batches":p["batches"],"sales":p["sales"]})
     return results
 
 def quote(o,q):
     bonus=(q//o["bonus_every"])*o["bonus_units"] if o["bonus_every"] else 0
     return bonus,round(o["price"]*q,2)
 
-def procurement_plan(findings,offers,budget):
+def _allocate(findings,offers,budget):
     remaining=round(budget,2);lines=[];gaps=[]
     eligible=sorted([p for p in findings if "stock" in p["risks"] and p["need"]>0],key=lambda p:(p["days_cover"] if p["days_cover"] is not None else math.inf,-p["need"]))
     for p in eligible:
@@ -377,6 +380,47 @@ def procurement_plan(findings,offers,budget):
         if coverage<p["need"]:
             gaps.append({"sku":p["sku"],"name":p["name"],"missing":p["need"]-coverage,"remaining":remaining,"reason":"stock" if q+1+quote(o,q+1)[0]>o["stock"] else "budget"})
     return lines,gaps,remaining
+
+def procurement_plan(findings,offers,budget):
+    """One offer per SKU. First maximize count of fully funded urgent needs."""
+    eligible=sorted((p for p in findings if "stock" in p["risks"] and p["need"]>0),
+        key=lambda p:(p["days_cover"] if p["days_cover"] is not None else math.inf,-p["need"],p["sku"]))
+    urgent={p["sku"]:max(0,p["need"]-p.get("minimum",0)) for p in eligible}
+    quotes={p["sku"]:[o for o in offers if o["sku"]==p["sku"] and o["lead_days"]<p.get("horizon",math.inf)] for p in eligible}
+    basket={};left=round(budget,2)
+    def topup(p,target):
+        nonlocal left
+        sku=p["sku"];prior=basket.get(sku)
+        if not target or prior and prior["quantity"]+prior["bonus"]>=target:return
+        cap=round(left+(prior["cost"] if prior else 0),2)
+        rows,_,balance=_allocate([{**p,"need":target}],quotes[sku],cap)
+        if not rows:return
+        line=rows[0]
+        if prior and line["quantity"]+line["bonus"]<=prior["quantity"]+prior["bonus"]:return
+        line.update(needed=p["need"],urgent=urgent[sku],reason="Urgent demand across SKUs before safety stock")
+        basket[sku]=line;left=balance
+    candidates=[]
+    for i,p in enumerate(eligible):
+        sku=p["sku"];n=urgent[sku]
+        if not n:continue
+        # Minimum affordable full package including bonus and MOQ for each SKU.
+        for o in quotes[sku]:
+            rows,gaps,_=_allocate([{**p,"need":n}],[o],left)
+            if rows and not gaps and o["lead_days"]<p.get("horizon",math.inf):
+                candidates.append((rows[0]["cost"],i,o["lead_days"],o["id"],rows[0]))
+    for cost,i,_,_,line in sorted(candidates,key=lambda x:x[:4]):
+        sku=line["sku"]
+        if sku in basket or cost>left:continue
+        line.update(needed=eligible[i]["need"],urgent=urgent[sku],reason="Urgent demand before safety stock")
+        basket[sku]=line;left=round(left-cost,2)
+    for p in eligible:topup(p,urgent[p["sku"]])
+    for p in eligible:topup(p,p["need"])
+    lines=[basket[p["sku"]] for p in eligible if p["sku"] in basket]
+    gaps=compute_gaps(eligible,lines,offers,left)
+    for gap in gaps:
+        if not quotes[gap["sku"]] and any(o["sku"]==gap["sku"] for o in offers):
+            gap["reason"]="late"
+    return lines,gaps,left
 
 def funding_estimate(findings,offers,budget):
     # Enough to buy all quoted stock. Keep the same lead-time, bonus and MOQ rules.
@@ -610,6 +654,12 @@ def _run(goal,scope,horizon,expiry_days,budget,log,call,st):
     st.modes["procurement"]="llm" if procurement_live else ("not needed" if focus not in {"all","stock"} or not buy else ("fallback" if use_llm else "rules"))
     if plan.get("ml") and focus in {"all","stock"} and any(p.get("forecast_ml") for p in buy):
         st.modes["procurement"]="optimizer"
+    if procurement_live:
+        optimized=procurement_plan(findings,offers(),budget)
+        if {(l["sku"],l["offer_id"],l["quantity"]) for l in optimized[0]}!={(l["sku"],l["offer_id"],l["quantity"]) for l in state["lines"]}:
+            state["lines"],state["gaps"],state["remaining"]=optimized
+            state["procurement_summary"]=""
+            log("System","Budget allocation","success","Applied urgent demand priority before safety stock")
     if focus in {"all","stock"}:state["funding"]=funding_estimate(findings,offers(),budget)
     plan["inventory_tool_calling"]=inventory_live;plan["procurement_tool_calling"]=procurement_live
     if use_llm and not (inventory_live and (procurement_live or focus not in {"all","stock"} or not buy)):plan["engine"]+=" (partially deterministic)"

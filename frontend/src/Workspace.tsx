@@ -1,3 +1,4 @@
+import {Vault} from './Vault'
 import {drugs} from './zain/Week'
 import {Activity} from 'lucide-react'
 import {RobotMark} from './zain/components/RobotMark'
@@ -71,7 +72,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
   setRows(prev=>prev.some(x=>x.id===r.id)?prev.map(x=>x.id===r.id?updated:x):[updated,...prev]);open(r.id);say(t('Saved for this session','تم الحفظ في هذه الجلسة'))
  }
  const goClaims=()=>{open('');choose('all');query('');setMode('claims')}
- const notice= <div className="cg-foot"><ShieldCheck size={17}/>{t('Use de-identified records only. Reviews reset on reload. No insurer connection.','استخدم بيانات منزوعة الهوية فقط. تُمسح المراجعات عند التحديث. لا يوجد ربط بشركة تأمين.')}</div>
+ const notice= <div className="cg-foot"><ShieldCheck size={17}/>{t('Use de-identified records only. Rows reset on reload. Saved encrypted results remain. No insurer connection.','استخدم بيانات منزوعة الهوية فقط. تُمسح البنود عند التحديث، ويبقى سجل النتائج المشفّر إن حفظته. لا يوجد ربط بشركة تأمين.')}</div>
  const actions=<><button className="cg-plain" onClick={()=>help(!guide)}><Info size={17}/>{t('Help','مساعدة')}</button><button className="cg-plain" onClick={p.language}><Globe size={17}/>{ar?'English':'العربية'}</button></>
  const switchTo=(next:string)=>{
    if(panel==='edit'&&dirty&&!window.confirm(t('Discard unsaved changes?','تجاهل التغييرات غير المحفوظة؟')))return
@@ -112,6 +113,7 @@ export function Workspace(p:Props&{mode:string;setMode:(m:string)=>void}){
  {!p.demo&&<section className="cg-try"><ScanLine/><div><b>{t('Read a printed document','قراءة مستند مطبوع')}</b><div>{t('Use a de-identified image and review every extracted field.','ارفع صورة منزوعة الهوية وراجع الحقول المستخرجة قبل اعتمادها.')}</div></div><button className="cg-btn" onClick={()=>{startEdit(entry());guideScan(true)}}>{t('Upload an image','ارفع صورة')}</button></section>}
  {p.demo&&<section className="cg-try"><ScanLine/><div><b>{t('Printed document OCR','قراءة مستند بتقنية OCR')}</b><div>{t('Try a printed dispensing record against a sample prescription and approval.','جرّب استخراج بيانات سجل صرف مطبوع ومقارنتها بوصفة وموافقة تجريبيتين.')}</div></div><button className="cg-btn" onClick={demoRead}>{t('Try a sample image','جرّب صورة جاهزة')}</button><button className="cg-btn light" onClick={()=>{startEdit(entry());guideScan(true)}}>{t('Upload an image','ارفع صورة')}</button></section>}
  {p.demo&&<div className="ocr-mail"><span>{mailMode}</span>{!p.mail?.enabled&&location.protocol!=='file:'&&<a className="cg-plain" href="https://qusai-205.github.io/PharmaGuard-AI/ClaimGuard_SMTP_Demo.mp4" target="_blank" rel="noopener noreferrer">{t('Watch recorded SMTP test · 18s','شاهد تسجيل اختبار البريد · ١٨ ثانية')}</a>}<button className="cg-plain" onClick={()=>{const sample=rows.find(r=>r.ref==='CG-103'&&r.demo);if(sample)open(sample.id)}} disabled={!rows.some(r=>r.ref==='CG-103'&&r.demo)}>{t('Review test receipt CG-103','مراجعة إيصال الاختبار CG-103')}<Arrow size={15}/></button></div>}
+ <Vault stats={stats} t={t} statuses={statuses}/>
  <div className="cg-metrics">{['conflict','review','clear','sum'].map((lv,i)=>{const Icon=[AlertTriangle,FileText,CheckCircle2,ArrowLeftRight][i];return <button key={lv} className={lv} onClick={()=>{choose(lv==='sum'?'all':lv);query('')}}><span><Icon size={19}/>{i===3?t('Total differences','مجموع الفروقات'):statuses[lv]}</span><b>{i===3?currency(stats.reduce((s,x)=>s+(Number.isFinite(x.difference)?x.difference:0),0)):count(lv)}</b></button>})}</div>
  <p className="cg-note">{t('Absolute differences in insurer amounts for comparable lines only. Not confirmed losses.','الفروقات هي مجموع القيم المطلقة لفروق حصة التأمين للبنود القابلة للمقارنة فقط، والخسارة الفعلية غير مؤكدة.')}</p>
  <section className="cg-box"><div className="cg-tools"><h2>{t('Claim lines','بنود المطالبات')} ({view.length})</h2><div className="cg-actions"><label className="cg-search"><Search size={18}/><input aria-label={t('Search claims','بحث المطالبات')} value={search} placeholder={t('Search by reference or item','ابحث بالمرجع أو الصنف')} onChange={e=>query(e.target.value)}/></label>

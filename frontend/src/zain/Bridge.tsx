@@ -6,7 +6,7 @@ import {CalendarClock,ChevronDown} from 'lucide-react'
 type T=(e:string,a:string)=>string
 export function Expiry({overview,t}:{overview:any;t:T}){
  if(!overview)return null
- const noticeDays=Math.max(90,overview.settings.expiry_days)
+ const noticeDays=overview.settings.expiry_days
  const today=overview.local_day||overview.as_of.slice(0,10)
  const rows=overview.items.flatMap((p:any)=>p.batches.map((b:any)=>({...b,name:p.name,days:Math.round((Date.parse(b.expiry)-Date.parse(today))/86400000)}))).filter((b:any)=>b.quantity>0&&b.days<=noticeDays).sort((a:any,b:any)=>a.days-b.days)
  if(!rows.length)return null
@@ -31,6 +31,6 @@ export function Simulation({overview,suppliers,t,ar}:{overview:any;suppliers:any
  <strong>{t('Demand from this pharmacy','الطلب من سجل هذه الصيدلية')}</strong>
  <p>{active.length?t('Same weeks in prior years improved historical estimates for','حسّنت أسابيع المواسم السابقة تقدير الطلب تاريخياً لهذه الأصناف')+' '+active.map((p:any)=>p.name).join('، '):t('Using recorded sales. There is insufficient evidence for an annual adjustment.','نعتمد المبيعات المسجّلة. لم يثبت تحسّن التوقع بتعديل موسمي سنوي بعد.')}</p>
  <small>{t('Known stockouts are excluded. No disease or location assumptions.','نستبعد أيام النفاد المعروفة. لا نفترض انتشار مرض بناءً على المنطقة.')} {overview.items.some((p:any)=>p.pending>0)&&t('Undated pending orders are assumed available at the start.','تفترض المحاكاة توفّر الطلبيات المعلّقة غير المؤرخة في بداية الفترة.')}</small></div>
-  {overview.items.filter((p:any)=>p.forecast_ml?.context).map((p:any)=><p key={p.sku}>{p.name} · {p.forecast_ml.context.kind==='flu'?t('Influenza','الإنفلونزا'):t('Temperature','الحرارة')} × {p.forecast_ml.context.factor}</p>)}
+  {overview.items.filter((p:any)=>p.forecast_ml?.context).map((p:any)=><p key={p.sku}>{p.name} · {p.forecast_ml.context.kind==='flu'?t('Influenza','الإنفلونزا'):t('Temperature','الحرارة')} × {p.forecast_ml.context.factor} · {t('Mean error over 4 test weeks','متوسط الخطأ في 4 أسابيع اختبار')} <bdi dir="ltr">{p.forecast_ml.context.base} → {p.forecast_ml.context.adjusted}</bdi></p>)}
  {products.length===0?<HistoryData t={t}/>:suppliers?<SimulatorView products={products} lang={ar?'ar':'en'} defaults={{budgetJod:overview.settings.budget,horizonDays:Math.min(84,overview.settings.horizon)}} draftsVersion={version} onDraftSaved={()=>change(v=>v+1)}/>:<p>{t('Waiting for supplier data','بانتظار بيانات الموردين')}</p>}</div>
 }

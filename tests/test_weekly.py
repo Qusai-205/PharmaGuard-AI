@@ -35,3 +35,17 @@ GB,SENTINEL,2026-11-30,2,3"""
         temps={d-timedelta(i):i%20 for i in range(1,93)}
         flu={d-timedelta(9+7*i):.2*(i%3) for i in range(24)}
         self.assertNotIn('context',w.adjust(model,rows,14,(flu,temps)))
+    @patch.object(w,'now',return_value=datetime(2026,12,31,tzinfo=timezone.utc))
+    def test_separate_validated_signals(self,_):
+        day=date(2026,12,31)
+        sales=[dict(day=(day-timedelta(days=i)).isoformat(),in_stock=True,quantity=15 if (i//7)%2 else 5) for i in range(300)]
+        flu={day-timedelta(days=10+7*i):.1 if i%2 else .6 for i in range(25)}
+        temps={day-timedelta(days=i+1):5 if (i//7)%2 else 30 for i in range(92)}
+        for kind,signals in [('flu',(flu,{})),('temperature',({},temps))]:
+            model=fit(sales,14)
+            original=model['values'][:]
+            evidence=w.adjust(model,sales,14,signals)['context']
+            self.assertEqual(evidence['kind'],kind)
+            self.assertLess(evidence['adjusted'],evidence['base']*.95)
+            self.assertLessEqual(evidence['factor'],1.2)
+            self.assertEqual(original[7:],model['values'][7:])

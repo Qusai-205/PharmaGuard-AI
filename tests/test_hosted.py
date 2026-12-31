@@ -9,7 +9,7 @@ c=TestClient(app)
 def session():
     return {'Authorization':'Bearer '+c.post('/api/login',json={}).json()['token']}
 a,b=session(),session()
-raw=c.get('/api/template',headers=a).content.decode().replace('Example product','معقم اليدين').replace('General','نظافة').encode()
+raw=(c.get('/api/template',headers=a).content.decode().strip()+'\nPG-NEW,معقم اليدين,نظافة,1,5,PG-NEW-A,3,2099-12-31,1\n').encode()
 def upload(name,data):
     return c.post('/api/import',headers=a,json={'filename':name,'content':base64.b64encode(data).decode()})
 assert upload('demo.csv',raw).status_code==200

@@ -1,3 +1,4 @@
+import {Exposure} from '../../Enhancements'
 import { useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, Check, ClipboardCheck, FileDown, Info, ShoppingCart, Star, X } from 'lucide-react';
 import {
@@ -173,7 +174,7 @@ export function PlanBoard({ products, lang, settings, draftsVersion, onDraftSave
 }) {
   const t = labels[lang];
   const x = extra[lang];
-  const [selectedId, setSelectedId] = useState('buyNow');
+  const [picked, setPicked] = useState('');
   // Review and save messages belong to one exact plan; any change drops them.
   const [reviewOf, setReviewOf] = useState('');
   const [savedOf, setSavedOf] = useState('');
@@ -182,6 +183,8 @@ export function PlanBoard({ products, lang, settings, draftsVersion, onDraftSave
   useEffect(() => { setDrafts(loadDrafts()); }, [draftsVersion]);
   const key = JSON.stringify(settings);
   const simulation = useMemo(() => runSimulation(products, settings), [products, key]);
+  useEffect(()=>setPicked(''),[key,products])
+  const selectedId=picked||simulation.winnerId||'buyNow'
   const selected = simulation.strategies.find((strategy) => strategy.id === selectedId) || simulation.strategies[0];
   const winner = simulation.strategies.find((strategy) => strategy.id === simulation.winnerId);
   const max = (key: 'spendJod' | 'expiryJod' | 'unmetUnits' | 'shortageItemDays') => Math.max(1, ...simulation.strategies.map((strategy) => strategy[key]));
@@ -221,10 +224,12 @@ export function PlanBoard({ products, lang, settings, draftsVersion, onDraftSave
     <div className="scenario-section-heading comparison-heading"><div><h2>{t.compare}</h2><p>{t.rankText}</p></div>
       {winner ? <span className="scenario-best-badge" data-testid="scenario-verdict"><Check size={14} />{t.recommended}: {winner.label[lang]}</span>
         : <span className="scenario-no-winner" role="status" data-testid="scenario-verdict"><Info size={14} />{x.noWinner}: {settings.budgetJod === 0 && simulation.verdictReason === 'tie' ? x.zero : x.reasons[simulation.verdictReason!]}</span>}</div>
+    {winner&&<p className="model-info">{lang==='ar'?'سبب الاختيار مقارنة بالبديل التالي':'Deciding difference vs runner-up'} · {simulation.strategies[1].label[lang]} · {winner.unmetUnits.toFixed(1)!==simulation.strategies[1].unmetUnits.toFixed(1)?t.unmet+' '+metric(winner.unmetUnits)+' / '+metric(simulation.strategies[1].unmetUnits):winner.expiryJod.toFixed(2)!==simulation.strategies[1].expiryJod.toFixed(2)?t.expiry+' '+expiryText(winner)+' / '+expiryText(simulation.strategies[1]):t.spend+' '+jod(winner.spendJod,lang)+' / '+jod(simulation.strategies[1].spendJod,lang)}</p>}
+    <details className="panel pg-panel" style={{padding:18}}><summary>{lang==='ar'?'قارن الخطط الأربع واختر بديلًا':'Compare all four plans and select one'}</summary>
     <section className="scenario-comparison-grid" aria-label={t.compare}>
       {simulation.strategies.map((strategy) => <button type="button" key={strategy.id}
         className={`scenario-card ${selectedId === strategy.id ? 'selected' : ''} ${strategy.id === simulation.winnerId ? 'best' : ''}`}
-        onClick={() => setSelectedId(strategy.id)}
+        onClick={() => setPicked(strategy.id)}
         aria-pressed={selectedId === strategy.id} data-testid={`scenario-compare-${strategy.id}`}>
         <span className="scenario-card-top"><b>{strategy.label[lang]}</b>{winner && <span>#{strategy.rank}</span>}</span>
         <span className="scenario-tags">
@@ -245,6 +250,8 @@ export function PlanBoard({ products, lang, settings, draftsVersion, onDraftSave
         </span>
       </button>)}
     </section>
+    </details>
+    <Exposure products={products} plans={simulation.strategies} lang={lang} selected={selectedId}/>
     <p className="scenario-small-note">{t.noPrice}</p>
     {selected && <>
       <section className="scenario-summary panel" data-testid="scenario-selected-summary">

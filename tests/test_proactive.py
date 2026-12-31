@@ -35,6 +35,7 @@ class Workflow(unittest.TestCase):
         self.assertEqual(c.post('/api/runs/'+run['run_id']+'/decision',json={'action':'approve'},headers=user).status_code,409)
         new=tick().json();self.assertEqual(new['state'],'created')
         self.assertNotEqual(run['run_id'],new['run_id'])
+        self.assertEqual(main.get_run(new['run_id'])['result']['delta']['previous'],run['run_id'])
         self.assertEqual(main.get_run(run['run_id'])['status'],'superseded')
         self.assertEqual(main.get_run(new['run_id'])['status'],'awaiting_approval')
         self.assertEqual(c.get('/api/automation',headers=user).json()['run_id'],new['run_id'])
