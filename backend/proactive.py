@@ -43,7 +43,11 @@ def tick(main):
             return {"state":"unchanged","run_id":old["run_id"]}
         r=main.new_run(main.RunInput(goal="Automatic inventory review",scope="all",budget=settings["budget"],horizon=settings["horizon"],expiry_days=settings["expiry_days"]))
         if r["status"]!="awaiting_approval":raise RuntimeError("Analysis failed")
+        from .review import changes
+        previous=main.get_run(old["run_id"])["result"] if old["run_id"] else None
+        r["result"]["delta"]={"previous":old["run_id"],"changes":changes(previous,r["result"]) if previous else []}
         with conn() as c:
+            c.execute("UPDATE runs SET result=? WHERE id=?",(json.dumps(r["result"]),r["id"]))
             if old["run_id"]:
                 c.execute("UPDATE runs SET status='superseded' WHERE id=? AND status='awaiting_approval'",(old["run_id"],))
             c.execute("UPDATE automation_state SET signature=?,run_id=?,checked=?,error=NULL WHERE id=1",(sig,r["id"],main.utc()))

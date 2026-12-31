@@ -73,7 +73,7 @@ def weather(x,y,bucket):
         stamp=datetime.fromisoformat(c['time']).replace(tzinfo=ZoneInfo(p['timezone']))
         if not -900<=(now()-stamp).total_seconds()<=7200:return None,{}
         if not all(math.isfinite(c[k]) for k in ('temperature_2m','relative_humidity_2m','weather_code')):return None,{}
-        days={date.fromisoformat(k):v for k,v in zip(p['daily']['time'],p['daily']['temperature_2m_mean']) if v is not None and k<c['time'][:10]}
+        days={date.fromisoformat(k):v for k,v in zip(p['daily']['time'],p['daily']['temperature_2m_mean']) if isinstance(v,(int,float)) and math.isfinite(v) and -90<=v<=65 and k<c['time'][:10]}
         return {**c,'zone':p['timezone']},days
     except Exception:return None,{}
 

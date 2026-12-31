@@ -124,7 +124,7 @@ def inventory():
             for sku in seeds.intersection(products):
                 if any(b["id"]==sku+"-A" for b in products[sku]["batches"]) and not any(b["id"]!=sku+"-A" for b in products[sku]["batches"]):
                     products.pop(sku)
-        result=list(products.values())
+        result=[p for p in products.values() if p["batches"] or p["pending"]]
         return {"local_day":local_day(),"items":result,"source":db.describe()["engine"],"as_of":now(),"demo":MODE=="demo" and os.getenv("PG_TEST_FIXTURES")=="1"}
 
 @app.get("/suppliers",dependencies=[Depends(authorize)])
@@ -144,10 +144,11 @@ def suppliers():
         return result
 
 class ImportPayload(BaseModel):
+    replace:bool=False
     rows:list[dict]=Field(min_length=1,max_length=10000)
 @app.post("/inventory/import",dependencies=[Depends(authorize)])
 def import_inventory(payload:ImportPayload):
-    return write_inventory(payload.rows)
+    return write_inventory(payload.rows,replace=payload.replace)
 
 class SyncPayload(ImportPayload):
     sync_id:str
@@ -163,7 +164,7 @@ def sync_status():
         r=c.execute("SELECT captured_at,received,rows FROM pos_sync_state WHERE id=1").fetchone()
         return dict(r)
 
-def write_inventory(rows,sync_id=None,captured_at=None):
+def write_inventory(rows,sync_id=None,captured_at=None,replace=False):
     # Every row is one batch; duplicate row IDs are rejected, valid imports are atomic.
     cleaned=[];seen=set();product_metadata={}
     for i,r in enumerate(rows,2):
@@ -188,12 +189,20 @@ def write_inventory(rows,sync_id=None,captured_at=None):
                 if state["digest"]!=digest:raise HTTPException(409,"Conflicting sync ID")
                 return {"rows":state["rows"],"duplicate":True}
             if state["captured_at"] and captured_at<=state["captured_at"]:raise HTTPException(409,"Stale snapshot")
+        if not sync_id:c.lock("batches")
+        if replace:
+            for sku in product_metadata:
+                old=c.execute("SELECT id FROM batches WHERE sku=?",(sku,)).fetchall()
+                c.executemany("DELETE FROM batches WHERE sku=? AND id=?",[(sku,b["id"]) for b in old if b["id"] not in seen])
         for sku,name,category,cost,minimum,batch,qty,exp,sales,has_sales in cleaned:
             existing=c.execute("SELECT sku FROM batches WHERE id=?",(batch,)).fetchone()
             if existing and existing["sku"]!=sku:raise HTTPException(409,f"Batch {batch} belongs to another SKU")
             c.execute("INSERT INTO products VALUES(?,?,?,?,?,?) ON CONFLICT(sku) DO UPDATE SET name=excluded.name,category=excluded.category,cost=excluded.cost,minimum=excluded.minimum,updated=excluded.updated",(sku,name,category,cost,minimum,now()))
             c.execute("INSERT INTO batches VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET quantity=excluded.quantity,expiry=excluded.expiry",(batch,sku,qty,exp))
             # Only use explicitly supplied daily_sales as a dated observation, not fabricated history.
+            if has_sales and not sync_id:
+                prior=c.execute("SELECT quantity FROM sales WHERE sku=? AND day=?",(sku,local_day())).fetchone()
+                if prior and prior["quantity"]!=sales:raise HTTPException(409,"Daily sales conflict. Leave daily_sales blank to preserve sales.")
             if has_sales:c.execute("INSERT INTO sales VALUES(?,?,?) ON CONFLICT(sku,day) DO UPDATE SET quantity=excluded.quantity",(sku,local_day(),sales))
         snapshot(c)
         if sync_id:
@@ -214,10 +223,14 @@ def create_order(payload:OrderPayload):
             try:
                 if l["sku"] in skus:raise ValueError("duplicate SKU")
                 skus.add(l["sku"]);q=int(l["quantity"])
+                if "expected_batches" in l:
+                    current=[list(row) if not c.pg else [row["id"],row["quantity"],row["expiry"]] for row in c.execute("SELECT id,quantity,expiry FROM batches WHERE sku=?",(l["sku"],))]
+                    if sorted(current)!=sorted(l["expected_batches"]):raise ValueError("Batches changed; rerun analysis")
                 actual_pending=sum(sum(int(x["quantity"])+int(x.get("bonus",0)) for x in json.loads(order["details"])["lines"] if x["sku"]==l["sku"]) for order in c.execute("SELECT details FROM orders WHERE status='recorded'"))
                 if int(l.get("expected_pending",-1))!=actual_pending:raise ValueError("Pending orders changed; rerun analysis")
-                o=c.execute("SELECT * FROM offers WHERE id=? AND sku=?",(l["offer_id"],l["sku"])).fetchone()
+                o=c.execute("SELECT o.*,s.lead_days,s.name FROM offers o JOIN suppliers s ON s.id=o.supplier_id WHERE o.id=? AND o.sku=?",(l["offer_id"],l["sku"])).fetchone()
                 if not o or q<o["min_order"] or q>o["stock"] or q<=0:raise ValueError("invalid quote or quantity")
+                if o["lead_days"]!=l.get("lead_days",o["lead_days"]) or o["name"]!=l.get("supplier",o["name"]):raise ValueError("Supplier changed; rerun analysis")
                 bonus=(q//o["bonus_every"])*o["bonus_units"] if o["bonus_every"] else 0
                 if round(float(l["price"]),2)!=o["price"] or int(l.get("bonus",0))!=bonus:raise ValueError("quote changed; rerun analysis")
                 offer_usage[o["id"]]=q+bonus
@@ -243,18 +256,52 @@ class OfferInput(BaseModel):
     min_order:int=Field(ge=1,le=100000)
     bonus_every:int=Field(default=0,ge=0,le=100000)
     bonus_units:int=Field(default=0,ge=0,le=100000)
+class OfferBatch(BaseModel):
+    rows:list[OfferInput]=Field(min_length=1,max_length=500)
+
+@app.post("/suppliers/import",dependencies=[Depends(authorize)])
+def save_offers(payload:OfferBatch):
+    ids=[];seen=set();suppliers={}
+    with connect() as c:
+        c.lock("offers")
+        for i,o in enumerate(payload.rows,2):
+            o.supplier=o.supplier.strip();o.sku=o.sku.strip();o.supplier_id=o.supplier_id.strip()
+            if any(not x or x.startswith(("=","+","-","@")) or "::" in x for x in (o.sku,o.supplier_id,o.supplier)):
+                raise HTTPException(422,f"Row {i}: invalid identifier")
+            key=(o.sku,o.supplier_id)
+            if key in seen or suppliers.setdefault(o.supplier_id,(o.supplier,o.lead_days))!=(o.supplier,o.lead_days):
+                raise HTTPException(422,f"Row {i}: duplicate offer or conflicting supplier")
+            seen.add(key)
+            ids.append(_offer(c,o))
+    return dict(ids=ids,rows=len(ids),products=len({x[0] for x in seen}),updated=now())
+
 @app.put("/suppliers/offer",dependencies=[Depends(authorize)])
 def save_offer(o:OfferInput):
+    saved=save_offers(OfferBatch(rows=[o]))
+    return {"id":saved["ids"][0],"updated":saved["updated"]}
+
+def _offer(c,o):
     if (o.bonus_every==0)!=(o.bonus_units==0):raise HTTPException(422,"Set both bonus fields or neither")
     if o.min_order>o.stock and o.stock!=0:raise HTTPException(422,"Minimum exceeds stock")
     oid=o.sku+"::"+o.supplier_id
+    if not c.execute("SELECT 1 FROM products WHERE sku=?",(o.sku,)).fetchone():raise HTTPException(422,"Unknown SKU")
+    c.execute("INSERT INTO suppliers VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,lead_days=excluded.lead_days",(o.supplier_id,o.supplier,o.lead_days))
+    prior=c.execute("SELECT id FROM offers WHERE sku=? AND supplier_id=?",(o.sku,o.supplier_id)).fetchone()
+    if prior:oid=prior["id"]
+    c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET price=excluded.price,stock=excluded.stock,min_order=excluded.min_order,bonus_every=excluded.bonus_every,bonus_units=excluded.bonus_units",(oid,o.sku,o.supplier_id,round(o.price,2),o.stock,o.min_order,o.bonus_every,o.bonus_units))
+    return oid
+
+class BatchRemoval(BaseModel):
+    ids:list[str]=Field(min_length=1,max_length=500)
+@app.post("/inventory/remove",dependencies=[Depends(authorize)])
+def remove_batches(payload:BatchRemoval):
     with connect() as c:
-        if not c.execute("SELECT 1 FROM products WHERE sku=?",(o.sku,)).fetchone():raise HTTPException(404,"Unknown SKU")
-        c.execute("INSERT INTO suppliers VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name,lead_days=excluded.lead_days",(o.supplier_id,o.supplier,o.lead_days))
-        prior=c.execute("SELECT id FROM offers WHERE sku=? AND supplier_id=?",(o.sku,o.supplier_id)).fetchone()
-        if prior:oid=prior["id"]
-        c.execute("INSERT INTO offers VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET price=excluded.price,stock=excluded.stock,min_order=excluded.min_order,bonus_every=excluded.bonus_every,bonus_units=excluded.bonus_units",(oid,o.sku,o.supplier_id,round(o.price,2),o.stock,o.min_order,o.bonus_every,o.bonus_units))
-    return {"id":oid,"updated":now()}
+        c.lock("batches")
+        for batch in payload.ids:
+            if c.execute("DELETE FROM batches WHERE id=?",(batch,)).rowcount!=1:
+                raise HTTPException(409,"Batch selection changed. Refresh.")
+        snapshot(c)
+    return {"removed":len(payload.ids)}
 
 @app.post("/inventory/history",dependencies=[Depends(authorize)])
 def add_sales(payload:ImportPayload):
@@ -273,11 +320,17 @@ def add_sales(payload:ImportPayload):
             seen.add((sku,day))
             sales.append((sku,day.isoformat(),qty))
             stock.append((sku,day.isoformat(),closing,minimum))
-        # Do not overwrite an existing POS observation or a snapshot.
+        # Exact replays are idempotent. Different observations must never silently replace history.
+        duplicate=set()
         for sku in {v[0] for v in sales}:
-            existing={r['day'] for r in c.execute('SELECT day FROM sales WHERE sku=? UNION SELECT day FROM daily_stock WHERE sku=?',(sku,sku))}
-            if any(a==sku and b in existing for a,b,_ in sales):
-                raise HTTPException(409,'History overlaps an existing sale or stock observation')
+            existing={r["day"]:(r["quantity"],r["available"],r["min_available"]) for r in c.execute("SELECT s.day,s.quantity,d.available,d.min_available FROM sales s LEFT JOIN daily_stock d ON d.day=s.day AND d.sku=s.sku WHERE s.sku=?",(sku,))}
+            known={r["day"] for r in c.execute("SELECT day FROM daily_stock WHERE sku=?",(sku,))}
+            for (a,b,q),(_,_,v,m) in zip(sales,stock):
+                if a!=sku:continue
+                if existing.get(b)==(q,v,m):duplicate.add((sku,b))
+                elif b in known or b in existing:raise HTTPException(409,"History conflicts with an existing observation")
+        sales=[r for r in sales if r[:2] not in duplicate]
+        stock=[r for r in stock if r[:2] not in duplicate]
         if c.pg:
             raise HTTPException(409,'Use the authorised stock history loader for Postgres; dashboard role is read-only on stock history.')
         c.executemany('INSERT INTO sales(sku,day,quantity) VALUES(?,?,?)',sales)

@@ -160,6 +160,7 @@ def decide(rid:str,payload:Decision):
             raise HTTPException(409,"Inventory changed; wait for the next automatic review")
     result=r["result"]; lines=[]
     if payload.action=="approve":
+        batches={p["sku"]:[[b["id"],b["quantity"],b["expiry"]] for b in p.get("batches",[])] for p in result["findings"] if "batches" in p}
         quantities=payload.quantities or {}
         valid_skus={l["sku"] for l in result["lines"]}
         if set(quantities)-valid_skus:raise HTTPException(422,"Unknown product in edited order")
@@ -169,7 +170,7 @@ def decide(rid:str,payload:Decision):
             if q<l["min_order"] or q>l["stock"]:raise HTTPException(422,f"Invalid quantity for {l['sku']}")
             bonus,cost=quote(l,q)
             if q+bonus>l["stock"]:raise HTTPException(422,"Quantity plus bonus exceeds quoted stock")
-            lines.append({**l,"quantity":q,"bonus":bonus,"cost":cost})
+            lines.append({**l,**({"expected_batches":batches[l["sku"]]} if l["sku"] in batches else {}),"quantity":q,"bonus":bonus,"cost":cost})
         total=round(sum(l["cost"] for l in lines),2)
         if total>result["budget"]:raise HTTPException(422,"Edited order exceeds budget")
         # Claim decision before any external effect; concurrent approval cannot create two orders.
@@ -205,7 +206,18 @@ def export_order(rid:str):
     out=io.StringIO();writer=csv.writer(out);writer.writerow(["order_id","sku","supplier","quantity","bonus","price_jod","total_jod"])
     for l in r["receipt"]["lines"]:writer.writerow([r["receipt"]["id"],l["sku"],l["supplier"],l["quantity"],l["bonus"],l["price"],l["cost"]])
     return Response(out.getvalue(),media_type="text/csv",headers={"Content-Disposition":f'attachment; filename="{rid}.csv"'})
+def require_private():
+    if db.IS_PG and not PASSWORD:raise HTTPException(403,"Shared database requires password protection")
+
+class Removal(BaseModel):
+    ids:list[str]=Field(min_length=1,max_length=500)
+@app.post("/api/batches/remove",dependencies=[Depends(auth)])
+def remove_batches(payload:Removal):
+    require_private()
+    return external("/inventory/remove","POST",payload.model_dump())
+
 class FileImport(BaseModel):
+    mode:Literal["update","replace","offers"]="update"
     filename:str=Field(max_length=200)
     content:str=Field(max_length=14000000)
 @app.post("/api/import",dependencies=[Depends(auth)])
@@ -213,20 +225,36 @@ def import_file(payload:FileImport):
     try:
         content=base64.b64decode(payload.content,validate=True)
         if len(content)>2_000_000:raise ValueError("Maximum 2 MB")
-        if payload.filename.lower().endswith(".csv"):rows=list(csv.DictReader(io.StringIO(content.decode("utf-8-sig"))))
+        if payload.filename.lower().endswith(".csv"):
+            reader=csv.DictReader(io.StringIO(content.decode("utf-8-sig")))
+            if len(set(reader.fieldnames or []))!=len(reader.fieldnames or []):raise ValueError("Duplicate columns")
+            rows=list(reader)
         elif payload.filename.lower().endswith(".xlsx"):
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 if sum(f.file_size for f in archive.infolist())>8000000:raise ValueError("Workbook too large")
             from openpyxl import load_workbook
-            wb=load_workbook(io.BytesIO(content),read_only=True,data_only=True);it=wb.active.iter_rows(max_col=10,max_row=10002,values_only=True);header=next(it);rows=[{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in zip(header,r) if k is not None} for r in it if any(x is not None for x in r)];wb.close()
+            wb=load_workbook(io.BytesIO(content),read_only=True,data_only=False);it=wb.active.iter_rows(max_col=10,max_row=10002,values_only=True);header=next(it)
+            if wb.active.max_column and wb.active.max_column>10 or len(set(k for k in header if k is not None))!=sum(k is not None for k in header):raise ValueError("Unexpected or duplicate columns")
+            rows=[{k:(v.isoformat() if isinstance(v,(date,datetime)) else v) for k,v in zip(header,r) if k is not None} for r in it if any(x is not None for x in r)];wb.close()
         else:raise ValueError("Use .csv or .xlsx")
-        if rows and set(rows[0])=={'sku','day','units','min_available','available'}:
+        if payload.mode=="offers":
+            if not rows or len(rows)>500:raise ValueError("Expected 1–500 offers")
+            fields=set(OfferInput.model_fields)
+            if any(set(r)!=fields for r in rows):raise ValueError("Use the supplier template")
+            from pydantic import ValidationError
+            parsed=[]
+            for n,r in enumerate(rows,2):
+                try:parsed.append(OfferInput.model_validate(r).model_dump())
+                except ValidationError as e:raise ValueError(f"Row {n}: invalid {e.errors()[0]['loc'][0]}") from e
+            output=external("/suppliers/import","POST",{"rows":parsed})
+        elif rows and set(rows[0])=={'sku','day','units','min_available','available'}:
             if len(rows)>10000:raise ValueError("Maximum 10000 history rows")
             output=external("/inventory/history","POST",{"rows":rows})
         else:
             if not rows or len(rows)>500:raise ValueError("Expected 1-500 rows")
             if set(rows[0])-set("sku name category cost minimum batch_id quantity expiry daily_sales".split()):raise ValueError("Use the provided template")
-            output=external("/inventory/import","POST",{"rows":rows})
+            if payload.mode=="replace":require_private()
+            output=external("/inventory/import","POST",{"rows":rows,"replace":payload.mode=="replace"})
         with conn() as c:c.execute("INSERT INTO imports(created,filename,rows,products) VALUES(?,?,?,?)",(utc(),payload.filename,output["rows"],output["products"]))
         return output
     except (ValueError,UnicodeError,StopIteration,zipfile.BadZipFile,KeyError,TypeError,IndexError,SyntaxError) as e:raise HTTPException(422,str(e)) from e
