@@ -368,8 +368,12 @@ export const bonusFor = (offer, paid) => Number(offer.bonusUnits) > 0 && bonusTh
 const roundJod = (value) => Math.round(value * 1000) / 1000;
 
 function maxPaidUnits(offer) {
-  let paid = Number(offer.stockUnits);
-  while (paid > 0 && paid + bonusFor(offer, paid) > Number(offer.stockUnits)) paid--;
+  let paid=0, hi=Number(offer.stockUnits);
+  while(paid<hi){
+    const mid=Math.ceil((paid+hi)/2);
+    if(mid+bonusFor(offer,mid)>offer.stockUnits) hi=mid-1;
+    else paid=mid;
+  }
   return paid;
 }
 
@@ -377,7 +381,12 @@ function maxPaidUnits(offer) {
 function paidForNeed(offer, need) {
   const max = maxPaidUnits(offer);
   let paid = Number(offer.minUnits);
-  while (paid < max && paid + bonusFor(offer, paid) < need) paid++;
+  let hi=max;
+  while(paid<hi){
+    const mid=Math.floor((paid+hi)/2);
+    if(mid+bonusFor(offer,mid)<need) paid=mid+1;
+    else hi=mid;
+  }
   return Math.min(paid, max);
 }
 
@@ -492,6 +501,7 @@ export function runSimulation(products, rawSettings = {}, startDate = today()) {
     const orders = new Map();
     const omitted = new Map();
     if (strategy.id !== 'noOrder') {
+      const queue = [];
       for (const { product, demand } of candidates) {
         const offers = product.offers || [];
         const skip = (reason) => {
@@ -521,22 +531,61 @@ export function runSimulation(products, rawSettings = {}, startDate = today()) {
         if (!choices.length) { omitted.set(product.id, 'on-hand and pending stock cover the horizon'); continue; }
         choices.sort((a, b) => (strategy.id === 'buyNow' ? a.arrivalDays - b.arrivalDays : 0)
           || a.effective - b.effective || a.arrivalDays - b.arrivalDays || a.offer.id.localeCompare(b.offer.id));
-        for (const { offer, arrivalDays, need, wanted, price } of choices) {
-          let payUnits = price > 0 ? Math.min(wanted, Math.floor((remainingBudget + 1e-9) / price)) : wanted;
-          while (payUnits >= Number(offer.minUnits) && roundJod(payUnits * price) > remainingBudget + 1e-9) payUnits--;
-          if (payUnits < Number(offer.minUnits)) continue;
-          const bonusUnits = bonusFor(offer, payUnits);
-          const costJod = roundJod(payUnits * price);
-          orders.set(product.id, {
-            offer, payUnits, bonusUnits, deliveredUnits: payUnits + bonusUnits, costJod, paidUnitPrice: price, arrivalDays, need,
-            formula: `need = ceil(unmet after day ${arrivalDays} + safety ${product.safetyStock} − end stock) = ${need}; paid = ${payUnits} (min ${offer.minUnits}, supplier ${offer.stockUnits}); bonus = ${bonusUnits}`,
-          });
-          remainingBudget = roundJod(remainingBudget - costJod);
-          spendJod = roundJod(spendJod + costJod);
-          break;
-        }
-        if (!orders.has(product.id)) omitted.set(product.id, 'budget below supplier minimum order');
+        queue.push({ product, choices });
       }
+      // Reserve full urgent packages before optional safety. Never count a bonus twice.
+      function allocate(row, choice, phase) {
+        const { product } = row;
+        const { offer, arrivalDays, price, need } = choice;
+        const urgent = Math.max(0, need - product.safetyStock);
+        const target = phase === 'safety' ? need : urgent;
+        const prior = orders.get(product.id);
+        if (!target || (prior && prior.deliveredUnits >= target)) return false;
+        const cap = roundJod(remainingBudget + (prior?.costJod || 0));
+        const wanted = paidForNeed(offer,target);
+        const payUnits = price > 0 ? Math.min(wanted, Math.floor((cap+1e-9)/price)) : wanted;
+        if (payUnits < offer.minUnits) return false;
+        const bonusUnits = bonusFor(offer,payUnits);
+        const deliveredUnits = payUnits+bonusUnits;
+        const costJod = roundJod(price*payUnits);
+        if (costJod>cap || (prior && deliveredUnits<=prior.deliveredUnits)) return false;
+        const order = {offer,arrivalDays,need,payUnits,bonusUnits,deliveredUnits,costJod,paidUnitPrice:price,
+          formula: 'urgent '+urgent+' + safety '+product.safetyStock+' = '+need+'; paid '+payUnits+' + bonus '+bonusUnits};
+        orders.set(product.id,order);
+        remainingBudget = roundJod(cap-costJod);
+        spendJod = roundJod(settings.budgetJod-remainingBudget);
+        return true;
+      }
+      const reserved = queue.map(row=>{
+        const packages = row.choices.map(choice=>{
+          const urgent = Math.max(0, choice.need-row.product.safetyStock);
+          const paid = paidForNeed(choice.offer,urgent);
+          if (!urgent || paid+bonusFor(choice.offer,paid)<urgent) return null;
+          return {choice,cost:roundJod(paid*choice.price)};
+        }).filter(Boolean);
+        return {row,packages};
+      }).filter(x=>x.packages.length);
+      // Keep preferred supplier if feasible without displacing another urgent SKU.
+      for(const r of reserved) r.min = Math.min(...r.packages.map(p=>p.cost));
+      reserved.sort((a,b)=>a.min-b.min);
+      let total=0;
+      const funded=reserved.filter(r=>{
+        if(roundJod(total+r.min)>remainingBudget)return false;
+        total=roundJod(total+r.min);return true;
+      });
+      for(const r of funded){
+        total=roundJod(total-r.min);
+        const option=r.packages.find(p=>p.cost<=roundJod(remainingBudget-total));
+        if(option) allocate(r.row,option.choice,'urgent');
+      }
+      for(const phase of ['urgent','safety']){
+        for(const row of queue){
+          const prior=orders.get(row.product.id);
+          const options=prior ? row.choices.filter(o=>o.offer.id===prior.offer.id) : row.choices;
+          for(const choice of options) if(allocate(row,choice,phase))break;
+        }
+      }
+      for(const {product} of queue) if(!orders.has(product.id)) omitted.set(product.id,'budget below supplier minimum order');
     } else {
       for (const product of products) omitted.set(product.id, 'no-order comparison selected');
     }
@@ -587,9 +636,9 @@ export function runSimulation(products, rawSettings = {}, startDate = today()) {
       lines,
     };
   });
-  const ranked = [...strategies].sort((a, b) => roundJod(a.unmetUnits) - roundJod(b.unmetUnits)
-    || roundJod(a.expiryJod) - roundJod(b.expiryJod)
-    || a.spendJod - b.spendJod
+  const ranked = [...strategies].sort((a, b) => Number(a.unmetUnits.toFixed(1)) - Number(b.unmetUnits.toFixed(1))
+    || Number(a.expiryJod.toFixed(2)) - Number(b.expiryJod.toFixed(2))
+    || Number(a.spendJod.toFixed(2)) - Number(b.spendJod.toFixed(2))
     || a.id.localeCompare(b.id)).map((strategy, index) => ({ ...strategy, rank: index + 1 }));
   // A winner is named only when the data can be compared and one plan is visibly ahead.
   const shortages = ranked.find((strategy) => strategy.id === 'noOrder').lines.filter((line) => line.unmetUnits > 1e-9);
