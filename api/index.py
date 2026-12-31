@@ -80,6 +80,8 @@ async def isolate(request,call_next):
     return await call_next(request)
 def local_call(path,method="GET",data=None):
     try:
+        if path=="/suppliers/import":return svc.save_offers(svc.OfferBatch(**data))
+        if path=="/inventory/remove":return svc.remove_batches(svc.BatchRemoval(**data))
         if path=="/inventory/sync":return svc.sync_inventory(svc.SyncPayload(**data))
         if path=="/inventory/sync/status":return svc.sync_status()
         if path=="/inventory/history":return svc.add_sales(svc.ImportPayload(**data))
