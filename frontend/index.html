@@ -1,1 +1,132 @@
-<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="theme-color" content="#167D7F"/><link rel="preload" href="/api/health" as="fetch" crossorigin="anonymous"><title>PharmaGuard AI</title></head><body><div id="root"><div style="margin:20vh auto;text-align:center;color:#167d7f;font:bold 24px system-ui">PharmaGuard AI</div></div><script type="module" src="/src/main.tsx"></script></body></html>
+<!doctype html><html lang="en"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/><meta name="theme-color" content="#167D7F"/><link rel="preload" href="/api/health" as="fetch" crossorigin="anonymous"><title>PharmaGuard AI</title></head><body><div id="root"><div style="margin:20vh auto;text-align:center;color:#167d7f;font:bold 24px system-ui">PharmaGuard AI</div></div><script>
+(() => {
+ const key='pg-intro-v1', demo=new URLSearchParams(location.search).get('intro')==='1';
+ if(matchMedia('(prefers-reduced-motion: reduce)').matches || !window.HTMLDialogElement) return;
+ let en=false;
+ try {
+  if(!demo && sessionStorage.getItem(key)) return;
+  en=localStorage.getItem('pg-lang')==='en';
+ } catch {}
+ const box=document.createElement('dialog');
+ box.id='pg-intro';
+ box.setAttribute('aria-label','PharmaGuard AI');
+ box.innerHTML=`<style>
+ #pg-intro{position:fixed;inset:0;margin:0;border:0;padding:0;width:100%;max-width:none;height:100%;max-height:none;color:#edffff;background:radial-gradient(ellipse at 50% 45%,#0a3740,#07152b 36%,#030711 74%);overflow:hidden;transition:opacity .32s ease;direction:ltr}
+ #pg-intro::backdrop{background:transparent}
+ #pg-intro canvas{display:block;width:100%;height:68%;margin:7vh auto 0;touch-action:pan-y}
+ #pg-intro button{position:absolute;top:max(15px,env(safe-area-inset-top));right:18px;border-radius:25px;padding:9px 22px;border:1px solid #548091;color:#e6fffa;background:#112937;cursor:pointer;font:bold 15px/1.5 Arial}
+ #pg-intro button:hover,#pg-intro button:focus-visible{background:#69edda;color:#072235}
+ #pg-intro header{display:block;position:static;background:none;border:none;box-shadow:none;text-align:center;animation:pgTitle .5s 3.55s both;font:bold min(8vw,6vh,56px)/1.25 Arial;letter-spacing:-.04em;padding:0}
+ #pg-intro b{color:#69f3d7}
+ #pg-intro small{display:block;margin-top:1vh;font:normal min(4vw,3.9vh,20px)/1.6 Arial;letter-spacing:normal;color:#c6e3ea}
+ @keyframes pgTitle{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+ </style><canvas aria-hidden="true"></canvas><header>PharmaGuard <b>AI</b><small dir="auto">${en?'Smarter Decisions. Safer Pharmacies.':'قرارات أذكى، صيدليات أكثر أماناً.'}</small></header><button type="button" autofocus>${en?'Skip':'تخطّي'}</button>`;
+ const canvas=box.querySelector('canvas'),c=canvas.getContext('2d');
+ if(!c || !box.showModal)return;
+ let raf, timer,done=false;
+ function finish(){
+  if(done)return;
+  done=true;clearTimeout(timer);cancelAnimationFrame(raf);
+  box.style.opacity='0';
+  setTimeout(()=>{box.close();box.remove()},330);
+ }
+ box.querySelector('button').onclick=finish;
+ box.oncancel=e=>{e.preventDefault();finish()};
+ document.body.append(box);
+ timer=setTimeout(finish,4670);
+ try {
+  box.showModal();
+  try{ sessionStorage.setItem(key,'1') }catch{}
+  const start=performance.now(),duration=2.1;
+const {sin,cos,PI,random,abs,pow}=Math, tau=2*PI, points=[];
+const ice='#d7f5ff', blue='#429cc4', mint='#63ffda',cyan='#52faff',navy='#09182f';
+const power=(x,p)=>Math.sign(x)*pow(abs(x),p);
+function point(x,y,z,color,size,part){
+ const a=random()*tau,r=120+random()*210;
+ points.push({x,y,z,color,size,part,dx:r*cos(a),dy:r*sin(a),phase:a,lag:random()*.32});
+}
+// جسم ثلاثي الأبعاد مبني من نقاط على سطح مجسّم مستدير
+function shell(x,y,z,w,h,d,n,color,p=1,part='body',tilt=0){
+ n=Math.round(n*.52); for(let i=0;i<n;i++){
+  const a=random()*tau,b=Math.asin(2*random()-1);
+  const u=power(cos(a)*cos(b),p),v=power(sin(b),p),k=power(sin(a)*cos(b),p);
+  if(y===-38 && k>0 && Math.abs(w*u/82)**3+Math.abs((h*v-8)/55)**3<1)continue;
+  const shade=color===ice && (v+.36*u>.45&&random()<.75)?blue:color;
+  point(x+w*u*cos(tilt)-h*v*sin(tilt),y+h*v*cos(tilt)+w*u*sin(tilt),z+d*k,shade,1.2+random()*1.55,part);
+ }
+}
+function wire(n,fn,color,size,part='head'){
+ for(let i=0;i<n;i++)point(...fn(i/n),color,size,part)
+}
+shell(0,-38,0,100,82,75,14500,ice,.76,'head');
+shell(0,-30,53,84,57,42,11200,navy,.68,'head');
+for(const s of [-1,1]){
+ shell(100*s,-31,0,16,34,27,1600,blue,.8,'head');
+ shell(108*s,-31,13,10,24,17,850,cyan,.9,'head');
+ shell(33*s,-35,97,10,15,4,670,cyan,1,'eye');
+ shell(82*s,91,0,18,37,21,1700,ice,1,'body',-.38*s);
+ shell(94*s,119,0,13,10,15,520,mint);
+ shell(26*s,154,0,20,9,24,850,blue);
+}
+wire(120,t=>[17*(2*t-1),-11+8*sin(PI*t),97],mint,3.8,"smile");
+wire(140,t=>[0,-115-24*t,0],blue,3);
+shell(0,-142,0,8,8,8,430,mint,1,'head');
+wire(140,t=>[-99+73*t, -8+43*Math.sin(t*PI/2),28+53*t],cyan,2.7);
+shell(-26,35,81,9,6,6,480,blue,1,'head');
+shell(0,92,0,59,56,44,6200,ice,.86);
+shell(0,92,42,29,17,7,1200,navy,.8);
+wire(160,t=>[36*t-18,92+8*sin(t*tau*2)*Math.sin(t*PI),51],mint,2.3,'body');
+const dust=Array.from({length:235},()=>[random()*390-195,random()*430,random()*6]);
+let angle=0,look=0;
+canvas.onpointermove=e=>look=(e.clientX/innerWidth-.5)*.7;
+canvas.onpointerleave=()=>look=0;
+function glow(x,y,r,color){
+ let g=c.createRadialGradient(x,y,0,x,y,r);
+ g.addColorStop(0,color);g.addColorStop(1,'transparent');c.fillStyle=g;c.fillRect(x-r,y-r,2*r,2*r);
+}
+function ring(y,w,h,col,line){
+ c.beginPath();c.ellipse(0,y,w,h,0,0,tau);c.strokeStyle=col;c.lineWidth=line;c.stroke()
+}
+function frame(now){
+ const t=Math.max(0,(now-start)/1000),scale=Math.min(2,devicePixelRatio),W=Math.round(canvas.clientWidth*scale),H=Math.round(canvas.clientHeight*scale);
+ if(canvas.width!==W||canvas.height!==H){canvas.width=W;canvas.height=H}
+ const k=Math.min(W/435,H/492);
+ c.setTransform(k,0,0,k,W/2,H/2);c.clearRect(-W/k,-H/k,W*2/k,H*2/k);
+ glow(0,-90,234,'#1bced82e');glow(0,201,160,'#00fcc432');
+ for(const [x,y,a] of dust){c.fillStyle='rgba(164,255,254,'+(.38+.34*sin(t*2+a))+')';c.fillRect(x,211-(y+t*(6+a))%430,1.6,1.6)}
+ // القبة الزجاجية والمنصة
+ const glass=new Path2D('M-159 203 L-159 -68 A159 159 0 0 1 159 -68 L159 203');
+ const g=c.createLinearGradient(-159,0,159,0);
+ for(const [p,v] of [[0,'#aeefff99'],[.027,'#93dcff25'],[.13,'#c7ffff07'],[.71,'#ffffff00'],[.94,'#8bbaff19'],[1,'#93deff88']])g.addColorStop(p,v);
+ c.fillStyle=g;c.fill(glass);c.lineWidth=1.6;c.strokeStyle='#c5ffffa0';c.stroke(glass);
+ c.beginPath();c.arc(0,-68,148,3.65,4.39);c.lineWidth=4;c.strokeStyle='#d4ffff88';c.stroke();
+ glow(-117,-175,38,'#b4fcff96');
+ for(let i=18;i>=0;i-=2)ring(203+i,169,25,i===10?mint:'#133552',3);
+ ring(203,169,25,ice,1.4);ring(203,145,19,cyan,1);ring(203,110+5*sin(t*2),13,'#45edd7ac',1.8);
+ angle+=.075*(look+.17*sin(t*1.23)-angle);
+ const blink=Math.min(1,.08+abs(t-3.22)*9),bob=7*sin(t*2);
+ // فرز النقاط لإخفاء السطوح الخلفية
+ const layers=Array.from({length:220},()=>[]);
+ for(const p of points){
+  const a=p.part==='body'?angle*.48:angle;
+  p.X=p.x*cos(a)+p.z*sin(a);p.Z=p.z*cos(a)-p.x*sin(a);
+  layers[Math.floor(p.Z+110)].push(p);
+ }
+ for(const layer of layers)for(const p of layer){
+  const f=Math.max(0,1-t/duration+p.lag)**3;
+  const x=p.X+f*p.dx,y=(p.part==='eye'?-35+(p.y+35)*blink:p.part==="smile"?-11+(p.y+11)*Math.min(1,Math.max(0,(t-2.65)*2)):p.y)+bob+f*p.dy;
+  const size=p.color===navy?4.4:p.size;
+  c.fillStyle=p.color;c.fillRect(x-size/2,y-size/2,size,size);
+ }
+ if(t>duration*.8){
+  for(const s of [-1,1])glow(33*s*cos(angle)+97*sin(angle),-35+bob,30,'#21ecff52');
+  glow(0,-142+bob,28,'#57ffdba0')
+ }
+
+ if(!done)raf=requestAnimationFrame(frame);
+}
+raf=requestAnimationFrame(frame);
+ }catch{finish()}
+})();
+</script>
+<script type="module" src="/src/main.tsx"></script></body></html>
